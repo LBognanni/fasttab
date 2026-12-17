@@ -56,6 +56,24 @@ Both install modes configure [Super+Tab](#keyboard-shortcuts) through KDE
 using `python3` and `busctl`. The [TabBox delay](#remove-intentional-display-latency-when-benchmarking)
 is unchanged.
 
+### Arch Linux plugin discovery
+
+Arch's `qt6-base` installs `qtpaths6` in `/usr/lib/qt6/bin`, which may not
+be on `PATH`. The installer checks that location and `/usr/lib/qt6/plugins/kwin`
+for both installation and removal. To diagnose an Arch session:
+
+```sh
+pacman -Q kwin qt6-base qt6-tools
+/usr/lib/qt6/bin/qtpaths6 --query QT_INSTALL_PLUGINS
+pacman -Ql kwin | grep '/plugins/kwin/$'
+qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation | grep '^KWin version:'
+```
+
+`qt6-tools` provides `qdbus6`. The prebuilt plugin still requires matching
+installed and running KWin versions and compatible shared libraries.
+Install, update and removal were tested with Arch's directory layout in
+the neon container, not on a native Arch session.
+
 ## What changes on Wayland
 
 The [X11 implementation](spec.md) uses a background worker, XCB keyboard grabs,

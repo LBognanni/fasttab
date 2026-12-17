@@ -53,13 +53,28 @@ fi
 (( EUID != 0 )) || die "Run without sudo from your KDE session."
 need kwriteconfig6
 need sudo
-if command -v qtpaths6 >/dev/null; then
-    plugins=$(qtpaths6 --query QT_INSTALL_PLUGINS)
-else
-    # KDE neon does not install the Qt development tools by default.
-    plugins=/usr/lib/x86_64-linux-gnu/qt6/plugins
-fi
-[[ $plugins == /* && -d $plugins/kwin ]] || die "Cannot find KWin's Qt 6 plugin directory: $plugins"
+find_plugins() {
+    local tool path
+    # Arch ships qtpaths6 outside PATH. A different Qt SDK on PATH may also
+    # report a valid plugin root that doesn't contain the system KWin plugins.
+    for tool in qtpaths6 /usr/lib/qt6/bin/qtpaths6; do
+        command -v "$tool" >/dev/null || continue
+        path=$("$tool" --query QT_INSTALL_PLUGINS) || continue
+        if [[ $path == /* && -d $path/kwin ]]; then
+            echo "$path"
+            return
+        fi
+    done
+    # Qt development tools are optional on KDE neon and other distributions.
+    for path in /usr/lib/qt6/plugins /usr/lib64/qt6/plugins /usr/lib/x86_64-linux-gnu/qt6/plugins; do
+        if [[ -d $path/kwin ]]; then
+            echo "$path"
+            return
+        fi
+    done
+    return 1
+}
+plugins=$(find_plugins) || die "Cannot find KWin's Qt 6 plugin directory. Check 'qtpaths6 --query QT_INSTALL_PLUGINS' for a directory containing kwin/."
 dest="$plugins/kwin/effects/plugins/fasttab.so"
 versions="${dest%/*}/.fasttab-builds"
 
