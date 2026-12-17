@@ -1,0 +1,299 @@
+# FastTab on Wayland
+
+**Status: proposal.** Target KDE Plasma 6 Wayland first. Build a native KWin
+effect with a small C++ integration layer, a shared Zig core, and GPU rendering.
+Keep the existing X11 daemon independently buildable. No JavaScript or QML in
+FastTab's switcher.
+
+The first question to answer is whether KWin can display a useful grid on the
+next available frame, even with many windows. Start with direct rendering and
+measure it before building a cache. See the [step-by-step migration plan](#step-by-step-migration-plan).
+
+## What changes on Wayland
+
+The [X11 implementation](spec.md) uses a background worker, XCB keyboard grabs,
+GLX pixmap bindings, and a raylib window. A native Wayland client cannot assume
+it has equivalent access to other clients.
+
+| Capability | FastTab on X11 | Proposed KWin backend |
+|---|---|---|
+| List and order windows | EWMH client and stacking lists | KWin's task switcher (TabBox) model |
+| Display live previews | GLX texture from pixmap and XDamage | Draw window content through KWin's renderer |
+| Own the switching gesture | Passive and active keyboard grabs | KWin shortcuts and TabBox input lifecycle |
+| Activate the selection | `_NET_ACTIVE_WINDOW` | Update TabBox selection and let KWin commit |
+| Present the grid | Separate raylib window and GL context | Effect painted in KWin's compositor pass |
+
+Running the existing daemon under XWayland would only give it the X11 view of
+the session. It would miss native Wayland windows. Replacing GLX with EGL alone
+would not solve discovery, input, or activation.
+
+## Options and tradeoffs
+
+| Approach | Performance potential | Main tradeoff |
+|---|---|---|
+| **Native KWin effect + Zig core** | Direct compositor rendering | KDE-specific; maintain a C ABI and KWin version compatibility |
+| All-C++ KWin effect | Same rendering path | Quickest prototype, but duplicates Zig logic if kept permanently |
+| Standalone Zig Wayland client | Potentially fast with GPU buffers | Needs several optional protocols and compositor-specific input support |
+| KWin bridge + separate Zig daemon | Fast if rendering stays in KWin | Process isolation for some logic, but adds IPC, synchronization, and failure modes |
+| Native Hyprland plugin | Direct compositor integration | Separate C++ adapter and compositor version support |
+| Portal/PipeWire capture | GPU buffers may be available | Permissions, per-stream setup, and frame delivery poorly fit instant previews of every window |
+| KWin fork | Full control | Distributing and maintaining a compositor for a switcher is expensive |
+
+An in-process effect avoids a separate overlay window, capture service, and
+round trip to a daemon on each keypress. KWin already tracks window lifetimes,
+focus, output geometry, and scene content. This could outperform the X11 path,
+but drawing a window through KWin does **not** guarantee direct access to its
+texture, zero GPU copies, or a cheap draw. Verify those properties by profiling.
+
+The main costs are compatibility and fault isolation. Native KWin APIs and ABI
+can change between releases. A crash or a blocking operation in the effect can
+take down or stall the desktop. Develop in a nested KWin session, keep work in
+the compositor bounded, and publish the exact versions tested.
+
+## KWin integration
+
+KWin's TabBox is the component that runs the switching gesture. It lets an
+effect claim the presentation before the default switcher appears. Use that
+path first so KWin remains responsible for shortcuts, filtering, ordering,
+modifier release, cancellation, and focus.
+
+```text
+KWin input → TabBox model → C++ effect → Zig layout and navigation
+                 ↑               │              │
+                 └── selection ──┤←── draw list ┘
+                                 ↓
+             KWin window content + native grid renderer → output
+```
+
+| Hook or method | Intended use |
+|---|---|
+| `tabBoxAdded(mode)` / `refTabBox()` | Claim supported modes synchronously when ready; otherwise let KWin show its default UI |
+| `currentTabBoxWindowList()` / `currentTabBoxWindow()` | Read the ordered candidates and current selection |
+| `tabBoxUpdated()` | Reconcile selection and window-list changes without resetting the gesture |
+| `tabBoxKeyEvent()` | Handle keys TabBox forwards, such as additional navigation keys |
+| `setTabBoxWindow()` | Send a selection change back to KWin |
+| `paintScreen()` / `drawWindow()` | Paint the overlay and test scaled previews in KWin's rendering path |
+| `tabBoxClosed()` / `unrefTabBox()` | Release a claimed session exactly once and repaint the old overlay area |
+
+Check signatures and event delivery against the chosen KWin release. Do not
+advance selection twice for a Tab press already handled by KWin. Test whether
+the effect receives the press and release events needed for FastTab's Shift-tap
+gesture. If TabBox cannot support required behavior, evaluate native shortcuts
+and an effect keyboard grab. That alternative must handle modifier release,
+focus restoration, cancellation, and shortcut conflicts itself.
+
+### Remove intentional display latency when benchmarking
+
+KWin's [TabBox implementation](https://github.com/KDE/kwin/blob/Plasma/6.5/src/tabbox/tabbox.cpp)
+reads `[TabBox] DelayTime` from `kwinrc`, defaulting to **90 ms** on Plasma 6.5.
+The timer runs before `tabBoxAdded()`. Even an instant effect cannot recover
+that time. At 60 Hz this is 5.4 frames; at 144 Hz it is about 13 frames.
+The delay helps suppress flashes during quick switches, so test both settings.
+
+For a Plasma 6 test session, record the old value and whether the key existed:
+
+```sh
+kreadconfig6 --file kwinrc --group TabBox --key DelayTime --default unset
+kwriteconfig6 --file kwinrc --group TabBox --key DelayTime 0
+qdbus6 org.kde.KWin /KWin reconfigure
+```
+
+Restore the recorded value afterward, or use `kwriteconfig6 --file kwinrc
+--group TabBox --key DelayTime --delete` if it was unset, then reconfigure
+again. Run these commands against the intended session. This setting affects
+other TabBox modes too; the plugin should not silently change it.
+
+## Thumbnail rendering
+
+**First-frame rule:** never wait for all previews to be generated. A missing
+preview gets an icon and title. Measure preview completeness alongside latency
+so a fast but empty grid does not count as success.
+
+1. **Direct rendering.** Draw scaled windows through KWin. This is the simplest
+   live path and needs no persistent preview textures. Measure the cost of
+   complex surfaces, clipping, scaling, and windows on other desktops. Check
+   what content is available for minimized windows.
+2. **Persistent GPU cache.** Downsample available window content into bounded
+   GPU textures. Adapt `src/shaders/downsample.vs` and `downsample.fs` if the
+   renderer supports them. Track damage and coalesce updates rather than
+   recapturing on every change. This trades GPU memory and refresh work for a
+   predictable grid draw.
+3. **Hybrid.** Show cached previews immediately, prioritize a live selected
+   window, and refresh other dirty entries within a per-frame budget while
+   visible. Avoid background redraws driven by video or games. Retain a last
+   valid minimized preview only when permitted. Use this if direct rendering
+   misses the latency target and measurements justify the added complexity.
+
+Approximate RGBA8 storage for 30 windows, excluding alignment, mipmaps, and
+temporary render targets:
+
+| Size per window | Total |
+|---|---:|
+| 3840 × 2160 | 949 MiB |
+| 400 × 225 | 10.3 MiB |
+| 320 × 180 | 6.6 MiB |
+
+The first row illustrates the cost of duplicating full-size content, not a
+requirement of direct rendering or the current X11 backend. Cache keys must
+track window lifetime and size. Drop stale entries on destruction, invalidate
+resources on renderer reset, and clear previews on session lock. Never reuse
+protected content or a previous window's preview for a new window.
+
+## Sharing code with X11
+
+Build Zig as a static library with a small C ABI and link it into the C++ effect
+with CMake. Keep Qt objects, window references, GPU resources, and callbacks on
+the C++ side. Pass stable IDs, dimensions, and input values to Zig. Return
+selection changes and drawing geometry in caller-owned buffers. Avoid holding
+borrowed pointers across callbacks or allocating on each navigation event.
+
+| Existing code | Migration |
+|---|---|
+| `src/layout.zig`, `src/navigation.zig` | Reuse directly and retain pure logic tests |
+| `src/app.zig` | Extract platform-independent gesture and selection rules incrementally |
+| `src/ui.zig`, `src/shaders/` | Share visual constants and adapt shaders; keep raylib on X11 |
+| `src/thumbnail.zig`, `src/desktop_icon.zig` | Prefer KWin icons on Wayland; reuse processing only if needed |
+| `src/main.zig`, `src/x11.zig`, `src/window_scanner.zig`, `src/worker.zig` | Keep with the X11 daemon; avoid a second window tracker inside KWin |
+
+Suggested additions, without moving the existing files up front:
+
+```text
+src/core/switcher.zig     shared state and gesture rules
+src/core/abi.zig          exported Zig functions
+src/kwin/fasttab.h        effect declaration
+src/kwin/fasttab.cpp      KWin lifecycle and input adapter
+src/kwin/renderer.cpp     native drawing and optional GPU cache
+src/kwin/metadata.json    plugin metadata
+src/kwin/CMakeLists.txt   plugin build and installation
+```
+
+## Other Wayland desktops
+
+A standalone backend could use Zig, `libwayland-client`, `xkbcommon`, EGL and
+OpenGL or Vulkan. Probe capabilities per compositor before promising parity:
+
+| Protocol | What it provides |
+|---|---|
+| `ext-foreign-toplevel-list-v1` | Discovery and metadata, not activation |
+| `wlr-foreign-toplevel-management-unstable-v1` | Window management and activation requests where supported |
+| `ext-foreign-toplevel-image-capture-source-v1` | A capture source for a compatible window handle |
+| `ext-image-copy-capture-v1` | Capture into negotiated client buffers |
+| `linux-dmabuf-v1` | GPU buffer sharing, not automatic access to another client's texture |
+| `wlr-layer-shell-unstable-v1` | Overlay placement and keyboard interactivity, not a global shortcut |
+
+Verify that discovery, capture, and activation can identify the **same** window.
+DMA-BUF may still involve GPU copies and synchronization. Test global shortcut
+delivery and modifier release separately. Session lock is not an input-grab
+mechanism for a switcher.
+
+For Sway, investigate IPC plus available capture protocols. For other wlroots
+compositors, test the protocol set individually. For Hyprland, compare a native
+plugin with a standalone client. GNOME would need a viable native integration
+with Mutter to meet the no-JavaScript constraint. Keep X11 as its own backend.
+
+## Performance targets
+
+These are acceptance targets, not measured results.
+
+| Metric | Target |
+|---|---|
+| Opening with `DelayTime=0` | Useful grid on the next available compositor frame |
+| Navigation | Highlight updated on the next frame |
+| Intentional delay or opening animation | None |
+| CPU readbacks of window pixels | Zero |
+| Additional full-resolution window copies | Zero |
+| Waiting for all thumbnails before opening | Never |
+| Steady-state navigation allocations in FastTab | Zero |
+| Hidden switcher | No continuous effect-driven repaints |
+
+## Step-by-step migration plan
+
+Each milestone has an exit check. Keep the X11 build working throughout.
+
+### Milestone 1 — Prove native switching
+
+1. [ ] Record the existing X11 behavior and baseline timings on the target
+   hardware. Include quick Alt+Tab, held Alt, reverse cycling, and cancellation.
+2. [ ] Pick one Plasma 6 release. Record KWin, Qt, KDE Frameworks, compiler,
+   Zig, GPU, driver, refresh rate, and scaling. Set up a nested KWin Wayland
+   session with matching development headers and an isolated configuration.
+3. [ ] Build a minimal C++ effect with CMake and plugin metadata. Verify load,
+   disable, unload, and recovery to the default switcher before adding drawing.
+4. [ ] Connect TabBox signals. Claim only the normal switcher mode when ready.
+   Log the ordered list, selection, and close events. Check behavior with both
+   the default delay and `DelayTime=0`.
+5. [ ] Draw a basic grid on the pointer's output. Highlight KWin's selection,
+   render scaled windows directly, and use a fallback for unavailable content.
+6. [ ] Test Tab, Shift+Tab, rapid Alt release, Escape, and a window closing
+   mid-gesture. Confirm that KWin commits or cancels exactly once.
+
+**Exit:** a native grid switches between Wayland and XWayland windows without
+the default UI appearing underneath. Disabling the effect restores KWin's UI.
+
+### Milestone 2 — Measure and choose the renderer
+
+7. [ ] Timestamp input, `tabBoxAdded`, first grid draw, and presentation.
+   Use compositor presentation timing or an external recording for end-to-end
+   measurements. A paint callback alone does not establish screen latency.
+8. [ ] Compare X11 FastTab, stock KWin with default and zero delay, and the
+   native prototype. Separate first invocation from repeated invocations.
+   Record sample counts, median, P95, P99, missed frames, and the fraction of
+   windows with real previews on the first frame.
+9. [ ] Repeat with 10, 30, and 100 windows; minimized and hidden windows;
+   native and XWayland clients; video and games; mixed-DPI monitors; and high
+   refresh rates. Measure hidden CPU/GPU work and additional GPU memory.
+10. [ ] Profile expensive draws. If direct rendering misses the target,
+    prototype bounded cached and hybrid rendering. Repeat the same workloads,
+    including resize, lock/unlock, and renderer reset. Validate on a real
+    Plasma session after nested testing, since nesting changes presentation.
+
+**Exit:** record the winning rendering strategy, measurements, and any missed
+targets. Resolve first-frame bottlenecks before expanding the UI.
+
+### Milestone 3 — Share the Zig core
+
+11. [ ] Run `zig build test` as a baseline. Extract only the platform-neutral
+    parts of `src/app.zig` needed by both backends. Keep KWin's window ordering
+    authoritative during a TabBox session.
+12. [ ] Add pure Zig tests for empty lists, incomplete rows, disappearing
+    selections, reverse traversal, and cancellation. Exercise the shared code
+    from X11 before introducing the plugin boundary.
+13. [ ] Add a position-independent Zig static library target and C declarations.
+    Define ownership, buffer capacity, invalid IDs, and error returns. Link the
+    library into the effect without making KWin a dependency of `zig build`.
+14. [ ] Replace prototype layout and navigation with Zig calls. Check that
+    repeated input does not allocate, block, or trigger recursive selection
+    updates. Repeat the latency benchmarks.
+
+**Exit:** both backends use the same tested grid and navigation logic. The X11
+build and tests pass, and the plugin meets the chosen rendering budget.
+
+### Milestone 4 — Restore feature parity and ship
+
+15. [ ] Support KWin's current-application mode for Super+Tab. Document shortcut
+    bindings. Test left and right modifiers, reverse cycling, Shift tap, arrows,
+    Enter, Escape, and release-to-commit. Investigate custom input handling only
+    for gestures TabBox cannot deliver.
+16. [ ] Add mouse hover and click, preserving keyboard priority until the mouse
+    actually moves. Match FastTab's titles, icons, highlight, spacing, and
+    thumbnail quality. Validate fractional scaling and pointer-output placement.
+17. [ ] Test rapid open/close cycles, no eligible windows, desktop changes,
+    output removal, lock/unlock, effect unload, and resource cleanup. Verify
+    unsupported modes fall back to KWin and no stale previews remain.
+18. [ ] Run `zig fmt --check .`, `zig build`, and `zig build test`. Add a
+    separate plugin build check for supported KWin versions. Repeat end-to-end
+    measurements with all features enabled.
+19. [ ] Document installation, activation, shortcut setup, optional delay tuning,
+    supported versions, disabling, and uninstalling. Publish benchmark results
+    and known limitations alongside the first opt-in Wayland release.
+
+**Exit:** keyboard and mouse behavior match the X11 baseline, performance is
+verified on hardware, and users can return to the stock switcher.
+
+## Implementation references
+
+- [KWin effect and TabBox hooks](https://github.com/KDE/kwin/blob/master/src/effect/effecthandler.h)
+- [KWin effect rendering interface](https://github.com/KDE/kwin/blob/master/src/effect/effect.h)
+- [KWin TabBox lifecycle and delay](https://github.com/KDE/kwin/blob/master/src/tabbox/tabbox.cpp)
+- [Wayland protocol definitions](https://gitlab.freedesktop.org/wayland/wayland-protocols)
+- [wlroots protocol definitions](https://gitlab.freedesktop.org/wlroots/wlr-protocols)
