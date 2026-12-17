@@ -6,6 +6,7 @@
 #include <core/output.h>
 #include <cursor.h>
 #include <cursorsource.h>
+#include <dlfcn.h>
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
 #include <input.h>
@@ -70,6 +71,20 @@ bool FastTabEffect::supported()
 bool FastTabEffect::isActive() const
 {
     return m_tabBoxReferenced && m_screen && !m_windows.isEmpty() && !effects->isScreenLocked();
+}
+
+QString FastTabEffect::debug(const QString &parameter) const
+{
+    if (parameter == QLatin1String("libraryPath")) {
+        // Resolve an address in this module, not the mutable installation symlink.
+        static const char anchor = 0;
+        Dl_info info{};
+        if (dladdr(&anchor, &info)) {
+            return QString::fromLocal8Bit(info.dli_fname);
+        }
+        return {};
+    }
+    return Effect::debug(parameter);
 }
 
 bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,

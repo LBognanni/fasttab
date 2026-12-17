@@ -60,18 +60,27 @@ else
 fi
 [[ $plugins == /* && -d $plugins/kwin ]] || die "Cannot find KWin's Qt 6 plugin directory: $plugins"
 dest="$plugins/kwin/effects/plugins/fasttab.so"
+versions="${dest%/*}/.fasttab-builds"
 
 effect() {
-    qdbus6 org.kde.KWin /Effects "org.kde.kwin.Effects.$1" fasttab
+    qdbus6 org.kde.KWin /Effects "org.kde.kwin.Effects.$1" fasttab "${@:2}"
+}
+
+lock_install() {
+    # Serialize the system-wide symlink swap, rollback and cleanup across users.
+    exec 9<"$plugins/kwin"
+    flock -n 9 || die "Another FastTab installation is in progress."
 }
 
 if [[ $mode == --uninstall ]]; then
+    lock_install
     # Also allow removal from a TTY after a KWin upgrade.
     if [[ ${XDG_SESSION_TYPE:-} == wayland ]] && [[ $(effect isEffectLoaded 2>/dev/null || true) == true ]]; then
         effect unloadEffect
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key fasttabEnabled --delete
     sudo rm -f -- "$dest"
+    sudo rm -rf -- "$versions"
     echo "FastTab removed. KWin's standard switcher is enabled."
     exit 0
 fi
@@ -97,17 +106,53 @@ if grep -Eq 'not found|undefined symbol' <<<"$dependencies"; then
     die "The plugin is incompatible with the host libraries."
 fi
 
-echo "Installing $dest"
-# Replace the inode atomically: KWin may still have the old library mapped.
-sudo install -D -m 0755 -- "$artifact" "$dest.new"
-sudo mv -fT -- "$dest.new" "$dest"
-if [[ $(effect isEffectLoaded) == true ]]; then
-    effect unloadEffect
-    echo "For updates, sign out and back in if Qt keeps the previous version loaded."
+# Qt caches native modules by canonical path, while KWin derives the effect
+# ID from the basename. Change the directory, keeping both names fasttab.so.
+lock_install
+digest=$(sha256sum <"$artifact")
+digest=${digest%% *}
+library="$versions/$digest/fasttab.so"
+echo "Installing $dest (${digest:0:12})"
+sudo install -D -m 0755 -- "$artifact" "$library.new"
+staged=$(sha256sum <"$library.new")
+if [[ ${staged%% *} != "$digest" ]]; then
+    sudo rm -f -- "$library.new"
+    die "The build changed during installation. Run the installer again."
 fi
-if [[ $(effect loadEffect) != true || $(effect isEffectLoaded) != true ]]; then
-    die "KWin could not load FastTab. Check OpenGL compositing or run ./install-wayland.sh --uninstall."
+sudo mv -fT -- "$library.new" "$library"
+was_loaded=$(effect isEffectLoaded)
+backup="$versions/previous"
+sudo rm -f -- "$backup"
+if [[ -e $dest || -L $dest ]]; then
+    sudo ln -P -- "$dest" "$backup"
 fi
+sudo ln -sfT -- "$library" "$versions/current"
+sudo mv -fT -- "$versions/current" "$dest"
+
+activate() {
+    if [[ $was_loaded == true ]]; then
+        effect unloadEffect || return 1
+    fi
+    [[ $(effect loadEffect) == true && $(effect debug libraryPath) == "$library" ]]
+}
+
+if ! activate; then
+    if [[ $(effect isEffectLoaded) == true ]]; then
+        effect unloadEffect
+    fi
+    if [[ -e $backup || -L $backup ]]; then
+        sudo mv -fT -- "$backup" "$dest"
+        if [[ $was_loaded == true ]]; then
+            [[ $(effect loadEffect) == true ]] || die "Could not reload the previous FastTab."
+        fi
+    else
+        sudo rm -f -- "$dest"
+    fi
+    die "KWin did not confirm the new library. Installation reverted. Rebuild with ./install-wayland.sh."
+fi
+sudo rm -f -- "$backup"
+# Unlink obsolete builds only after activation. Existing mappings remain valid.
+sudo find "$versions" -mindepth 1 -maxdepth 1 -type d ! -name "$digest" -exec rm -rf -- '{}' +
 kwriteconfig6 --file kwinrc --group Plugins --key fasttabEnabled true
-echo "FastTab is enabled. Hold Alt and press Tab to try it."
+echo "FastTab ${digest:0:12} is running. Hold Alt and press Tab to try it."
 echo "For Super+Tab, bind KWin's 'Walk Through Windows of Current Application' in System Settings."

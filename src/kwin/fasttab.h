@@ -22,6 +22,7 @@ public:
     static bool supported();
 
     bool isActive() const override;
+    QString debug(const QString &parameter) const override;
     void pointerMotion(PointerMotionEvent *event) override;
     void pointerButton(PointerButtonEvent *event) override;
     bool paintScreen(const RenderTarget &renderTarget,

@@ -277,7 +277,7 @@ void ThumbnailFilter::prepare()
     }
     initialized = true;
     gridShaders();
-    QFile source(QStringLiteral(":/fasttab/downsample.fs"));
+    QFile source(QStringLiteral(FASTTAB_SHADER_PATH));
     if (source.open(QIODevice::ReadOnly)) {
         // KWin provides the GLSL version, ES precision, vertex shader and color helpers.
         const QByteArray fragment = QByteArrayLiteral("#define FASTTAB_KWIN\n#include \"colormanagement.glsl\"\n")

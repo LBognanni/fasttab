@@ -13,7 +13,7 @@ in your Wayland session with Docker running:
 
 The script builds in Docker, asks for `sudo` to install the native plugin,
 and enables it for your account. Hold **Alt+Tab** to try it. Run the same
-command to update, or `./install-wayland.sh --uninstall` to remove it.
+command to update without logging out, or `./install-wayland.sh --uninstall` to remove it.
 Keep KWin's switching shortcuts enabled. See [WAYLAND.md](WAYLAND.md#installation)
 for Super+Tab, delay settings, and compatibility details.
 

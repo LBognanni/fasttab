@@ -32,8 +32,20 @@ confirms the effect is loaded. There is no separate daemon to start.
 | `./install-wayland.sh --install-only` | Install and enable the previously built plugin without Docker |
 | `./install-wayland.sh --uninstall` | Unload, remove your enablement setting, and remove the system plugin |
 
-After updating, sign out and back in if Qt still uses the old library. To
-disable just for your account, turn off **FastTab** in Desktop Effects
+Updates take effect in the current session without restarting KWin. Qt caches
+native modules by canonical path even after unloading an effect. The installer
+atomically points `fasttab.so` at `.fasttab-builds/<sha256>/fasttab.so`, keeping
+KWin's effect ID stable while giving each build a distinct path. It asks the
+running effect for its library path and rolls back if verification fails.
+The printed build ID is the first 12 characters of the plugin's SHA-256.
+Old files are removed after activation, but Qt can retain old mappings until
+the session ends. To inspect the active build:
+
+```sh
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.debug fasttab libraryPath
+```
+
+To disable just for your account, turn off **FastTab** in Desktop Effects
 instead of uninstalling the shared file. Uninstall also works from a TTY.
 The installer leaves [shortcut bindings](#keyboard-shortcuts) and
 [TabBox delay](#remove-intentional-display-latency-when-benchmarking) to you.

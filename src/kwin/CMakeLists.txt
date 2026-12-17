@@ -25,13 +25,17 @@ add_custom_target(fasttab_core DEPENDS "${core}")
 set(CMAKE_AUTOMOC ON)
 list(APPEND CMAKE_AUTOMOC_MACRO_NAMES KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED)
 add_library(fasttab MODULE fasttab.cpp fasttab.h renderer.cpp renderer.h metadata.json)
+# Qt keeps resources from previously loaded modules registered until logout.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ../shaders/downsample.fs)
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/../shaders/downsample.fs" shader_id)
+target_compile_definitions(fasttab PRIVATE FASTTAB_SHADER_PATH=":/fasttab/${shader_id}/downsample.fs")
 qt_add_resources(fasttab "fasttab_shaders"
-    PREFIX "/fasttab"
+    PREFIX "/fasttab/${shader_id}"
     BASE "../shaders"
     FILES "../shaders/downsample.fs"
 )
 add_dependencies(fasttab fasttab_core)
-target_link_libraries(fasttab PRIVATE KWin::kwin "${core}")
+target_link_libraries(fasttab PRIVATE KWin::kwin "${core}" ${CMAKE_DL_LIBS})
 target_link_options(fasttab PRIVATE "LINKER:--exclude-libs,libfasttab_core.a" "LINKER:-z,defs")
 set_target_properties(fasttab PROPERTIES
     PREFIX ""
