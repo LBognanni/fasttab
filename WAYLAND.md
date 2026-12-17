@@ -233,7 +233,8 @@ To use Docker directly, run `docker build --target kwin -t fasttab-kwin-dev
 fasttab-kwin-dev bash` and use the same commands.
 
 The native effect builds and links against KWin 6.8.4. It is disabled by
-default and requires OpenGL compositing.
+default and requires OpenGL compositing. It takes over KWin's primary
+all-window and current-application modes, leaving the alternative modes alone.
 KWin controls selection, cancellation and activation. The prototype paints
 scaled windows through KWin, with a title and an icon fallback for missing
 buffers. Labels are currently rasterized and uploaded during paint; this is
@@ -267,13 +268,36 @@ and interaction tests remain open; test-suite timings are not switch latency.
   a valid selection. After unloading FastTab, KWin opened its internal
   switcher again and Escape restored focus. A separate test-only framebuffer inspection
   confirmed three distinct previews, titles, and the selected border.
-- **Shared-core input checks passed:** Left and Right move one slot. A Shift
+- **Shared-core input checks passed:** Super+Tab and Super+Shift+Tab stay
+  within the two native dialogs, excluding the separate XWayland application.
+  Releasing Super commits the selection. Both Alt keys and both Shift keys
+  are exercised. Left and Right move one slot. A Shift
   tap reverses on release; Shift+Tab does not reverse twice. Enter commits
   once even with Alt still down. Mouse hover is a secondary highlight, never
   the keyboard selection. A click on another cell commits it. The integration
   driver checks keyboard priority and click activation for both delay settings.
 
-![Virtual KWin test: XWayland dialog C is active and native Wayland dialog A is selected](src/kwin/tests/virtual-grid.png)
+![Virtual KWin test: native dialog A selected between dialog B and XWayland client C](src/kwin/tests/virtual-grid.png)
+
+### Keyboard shortcuts
+
+In **System Settings → Keyboard → Shortcuts → KWin**, assign the following
+actions. FastTab follows KWin's configured bindings. Unlike the X11 daemon,
+the Wayland effect needs these shortcuts enabled.
+
+| KWin action | Recommended shortcut |
+|---|---|
+| Walk Through Windows | Alt+Tab |
+| Walk Through Windows (Reverse) | Alt+Shift+Tab |
+| Walk Through Windows of Current Application | Meta+Tab (Super+Tab) |
+| Walk Through Windows of Current Application (Reverse) | Meta+Shift+Tab |
+
+Use arrows or tap Shift while the grid is visible. Release the activating
+modifier or press Enter to commit, or press Escape to cancel. Hovering a cell
+does not change which window the keyboard will activate. Click to select it.
+The test harness sets shortcuts only in a temporary configuration.
+
+### Running the integration test
 
 To reproduce the lifecycle check, build the image above and run this from the
 repository root. Override `RENDER_NODE` and `NVIDIA_DEVICE` for other GPUs.
@@ -359,25 +383,23 @@ targets. Resolve first-frame bottlenecks before expanding the UI.
 
 ### Milestone 3 — Share the Zig core
 
-11. [ ] Run `zig build test` as a baseline. Extract only the platform-neutral
-    parts of `src/app.zig` needed by both backends. Keep KWin's window ordering
-    authoritative during a TabBox session.
-12. [ ] Add pure Zig tests for empty lists, incomplete rows, disappearing
-    selections, reverse traversal, and cancellation. Exercise the shared code
-    from X11 before introducing the plugin boundary.
+11. [x] Run `zig build test` as a baseline. Share platform-neutral layout and
+    navigation. Keep KWin's window ordering authoritative during a TabBox session.
+12. [x] Test empty lists, incomplete rows, stale selections and reverse traversal
+    in Zig. Test window removal and cancellation in the compositor that owns them.
 13. [x] Add a position-independent Zig static library target and C declarations.
     Define ownership, buffer capacity, invalid IDs, and error returns. Link the
     library into the effect without making KWin a dependency of `zig build`.
-14. [x] Replace prototype layout and navigation with Zig calls. Check that
-    repeated input does not allocate, block, or trigger recursive selection
-    updates. Allocation profiling and latency benchmarks are deferred to milestone 2.
+14. [x] Replace prototype layout and navigation with Zig calls. Verify one
+    selection change per input. Allocation profiling and latency benchmarks
+    are deferred to milestone 2.
 
 **Exit:** both backends use the same tested grid and navigation logic. The X11
 build and tests pass, and the plugin meets the chosen rendering budget.
 
 ### Milestone 4 — Restore feature parity and ship
 
-15. [ ] Support KWin's current-application mode for Super+Tab. Document shortcut
+15. [x] Support KWin's current-application mode for Super+Tab. Document shortcut
     bindings. Test left and right modifiers, reverse cycling, Shift tap, arrows,
     Enter, Escape, and release-to-commit. Investigate custom input handling only
     for gestures TabBox cannot deliver.

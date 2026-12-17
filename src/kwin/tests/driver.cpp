@@ -108,6 +108,8 @@ public:
 private:
     enum class Step {
         WaitingForClients,
+        HoldingSameApp,
+        CheckingSameApp,
         HoldingForCommit,
         CheckingCommit,
         HoldingForCancel,
@@ -142,7 +144,8 @@ private:
     {
         next(step);
         m_altHeld = true;
-        key(KEY_LEFTALT, KeyboardKeyState::Pressed);
+        m_altKey = step == Step::HoldingForCancel ? KEY_RIGHTALT : KEY_LEFTALT;
+        key(m_altKey, KeyboardKeyState::Pressed);
         tap(KEY_TAB);
     }
 
@@ -150,7 +153,7 @@ private:
     {
         if (m_altHeld) {
             m_altHeld = false;
-            key(KEY_LEFTALT, KeyboardKeyState::Released);
+            key(m_altKey, KeyboardKeyState::Released);
         }
     }
 
@@ -162,6 +165,11 @@ private:
 
     void cancelHeldGesture()
     {
+        if (m_metaHeld) {
+            tap(KEY_ESC);
+            key(KEY_LEFTMETA, KeyboardKeyState::Released);
+            m_metaHeld = false;
+        }
         if (m_altHeld && m_opened > m_closed) {
             tap(KEY_ESC);
         }
@@ -186,6 +194,7 @@ private:
 
         QSet<QString> titles;
         QSet<QUuid> clients;
+        EffectWindow *native = nullptr;
         for (const auto window : effects->stackingOrder()) {
             const bool expectedBackend = window->caption() == QStringLiteral("FastTab Test C")
                 ? window->isX11Client() : window->isWaylandClient();
@@ -193,6 +202,9 @@ private:
                 && clientTitles.contains(window->caption())) {
                 titles.insert(window->caption());
                 clients.insert(id(window));
+                if (window->isWaylandClient()) {
+                    native = window;
+                }
             }
         }
         const auto active = id(effects->activeWindow());
@@ -214,10 +226,16 @@ private:
         if (m_clientsReady.elapsed() < 500) {
             return;
         }
+        if (effects->activeWindow()->isX11Client()) {
+            effects->activateWindow(native);
+            return;
+        }
         m_clients = clients;
         m_original = active;
-        m_activations = 0;
-        startGesture(Step::HoldingForCommit);
+        next(Step::HoldingSameApp);
+        m_metaHeld = true;
+        key(KEY_LEFTMETA, KeyboardKeyState::Pressed);
+        tap(KEY_TAB);
     }
 
     void checkOpenGesture(bool cancel)
@@ -285,9 +303,9 @@ private:
             return;
         }
 
-        key(KEY_LEFTSHIFT, KeyboardKeyState::Pressed);
+        key(KEY_RIGHTSHIFT, KeyboardKeyState::Pressed);
         const auto selectionOnShiftPress = id(effects->currentTabBoxWindow());
-        key(KEY_LEFTSHIFT, KeyboardKeyState::Released);
+        key(KEY_RIGHTSHIFT, KeyboardKeyState::Released);
         if (selectionOnShiftPress != nextWindow || id(effects->currentTabBoxWindow()) != original) {
             fail("Shift tap did not reverse exactly once on release");
             return;
@@ -311,6 +329,39 @@ private:
         switch (m_step) {
         case Step::WaitingForClients:
             waitForClients();
+            break;
+        case Step::HoldingSameApp: {
+            if (!effects->isEffectActive(fastTabId) || m_clock.elapsed() - m_shownAt < minimumVisibleMs) {
+                return;
+            }
+            const auto windows = effects->currentTabBoxWindowList();
+            if (m_mode != TabBoxCurrentAppWindowsMode || windows.size() != 2
+                || !windows.first()->isWaylandClient() || !windows.last()->isWaylandClient()
+                || id(effects->currentTabBoxWindow()) == m_original) {
+                fail("Super+Tab did not select the other native application window");
+                return;
+            }
+            m_appTarget = id(effects->currentTabBoxWindow());
+            key(KEY_LEFTSHIFT, KeyboardKeyState::Pressed);
+            tap(KEY_TAB);
+            key(KEY_LEFTSHIFT, KeyboardKeyState::Released);
+            if (id(effects->currentTabBoxWindow()) != m_original) {
+                fail("Super+Shift+Tab did not reverse the application selection");
+                return;
+            }
+            tap(KEY_TAB);
+            key(KEY_LEFTMETA, KeyboardKeyState::Released);
+            m_metaHeld = false;
+            next(Step::CheckingSameApp);
+            break;
+        }
+        case Step::CheckingSameApp:
+            if (!hasKeyboardFocus(m_appTarget) || m_closed != m_opened) {
+                return;
+            }
+            m_original = m_appTarget;
+            m_opened = m_closed = m_activations = 0;
+            startGesture(Step::HoldingForCommit);
             break;
         case Step::HoldingForCommit:
             checkOpenGesture(false);
@@ -495,7 +546,7 @@ private:
                 return;
             }
             m_timer.stop();
-            qInfo("FASTTAB INTEGRATION PASS: Tab, arrows, Shift tap, Shift+Tab, Alt and Enter commit, "
+            qInfo("FASTTAB INTEGRATION PASS: Super+Tab, Tab, arrows, Shift tap, Shift+Tab, Alt and Enter commit, "
                   "cancel, quick switch, close mid-gesture, pointer click, stock fallback");
             break;
         }
@@ -507,6 +558,8 @@ private:
     Step m_step = Step::WaitingForClients;
     QSet<QUuid> m_clients;
     QUuid m_original;
+    QUuid m_appTarget;
+    bool m_metaHeld = false;
     QUuid m_committed;
     QUuid m_enterCommitted;
     qint64 m_shownAt = 0;
@@ -515,6 +568,7 @@ private:
     int m_closed = 0;
     int m_activations = 0;
     bool m_altHeld = false;
+    uint32_t m_altKey = KEY_LEFTALT;
 };
 
 KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED(FastTabTestDriver,

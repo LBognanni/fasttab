@@ -19,12 +19,17 @@ if [[ ${2:-} == --integration ]]; then
     export FASTTAB_KWIN_INTEGRATION_TEST=1
     export QT_LOGGING_RULES='fasttab.paint.debug=true;fasttab.kwin.debug=true'
     printf '[TabBox]\nDelayTime=%s\n' "${DELAY_MS:-90}" >"$XDG_CONFIG_HOME/kwinrc"
+    cat >"$XDG_CONFIG_HOME/kglobalshortcutsrc" <<'SHORTCUTS'
+[kwin]
+Walk Through Windows of Current Application=Meta+Tab,none,Walk Through Windows of Current Application
+Walk Through Windows of Current Application (Reverse)=Meta+Shift+Tab,none,Walk Through Windows of Current Application (Reverse)
+SHORTCUTS
 fi
 
 bash -eu <<'SESSION'
 args=()
 if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
-    args+=(--xwayland 'env QT_QPA_PLATFORM=xcb kdialog --title "FastTab Test C" --msgbox "Test dialog C"')
+    args+=(--xwayland "env QT_QPA_PLATFORM=xcb \"$QT_PLUGIN_PATH/../tests/fasttab_xclient\"")
 fi
 kwin_wayland --virtual --socket fasttab-integration --no-kactivities "${args[@]}" >"$HOME/kwin.log" 2>&1 &
 pid=$!
@@ -68,7 +73,7 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     done
     grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
     grep 'First grid submitted' "$HOME/kwin.log"
-    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 5
+    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 6
     test "$(grep -c 'Claimed TabBox mode' "$HOME/kwin.log")" -eq \
          "$(grep -c 'Released TabBox' "$HOME/kwin.log")"
     effect unloadEffect fasttab_test_driver >/dev/null
