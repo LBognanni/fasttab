@@ -12,9 +12,14 @@ measure it before building a cache. See the [step-by-step migration plan](#step-
 
 ## Installation
 
-From a terminal in your KDE Wayland session, run `./install-wayland.sh` as
-your normal user. The supported build target is KDE neon User on x86-64 with
-**KWin 6.8.4**. Docker must be accessible to your user. The host needs
+The supported target is KDE neon User on x86-64 with **KWin 6.8.4**.
+Use the [one-line installer](README.md#install-or-update) from a terminal
+in your KDE Wayland session for a prebuilt release. It verifies and unpacks
+`fasttab-kwin-linux-x86_64.tar.gz`, then runs the bundled `install-wayland.sh`
+with `--install-only` or `--uninstall`. Docker is only needed to build locally.
+
+To build from source, run `./install-wayland.sh` as your normal user with
+access to Docker. For both installation methods the host needs
 `qdbus6`, `kwriteconfig6`, `ldd`, and `sudo`. No host compiler or GPU access
 inside the build container is required.
 

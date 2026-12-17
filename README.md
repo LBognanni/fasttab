@@ -1,8 +1,31 @@
 # ⚡️ FastTab
 
-A lightning fast Alt+Tab switcher for X11 written in Zig using Raylib.
+A fast Alt+Tab switcher for X11 and KDE Wayland.
 
-## Install on KDE Wayland (preview)
+## Install or update
+
+Run this as your normal user in a Linux x86-64 desktop session:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LBognanni/fasttab/main/install.sh | sh
+```
+
+The [installer](install.sh) detects your session and checks the download
+against the latest GitHub release's SHA-256 checksums. No compiler or Docker required.
+
+- **KDE Wayland (preview):** Requires KDE neon with **KWin 6.8.4**. The installer
+  uses `sudo` for the system plugin, enables it for your account and configures
+  **Super+Tab**. Hold **Alt+Tab** to try it. See [Wayland setup](WAYLAND.md#installation).
+- **X11:** Installs `~/.local/bin/fasttab`. Free the [switching shortcuts](#prerequisites),
+  then start or restart the daemon with `~/.local/bin/fasttab daemon --replace &`.
+
+To uninstall, run this in the same type of session:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LBognanni/fasttab/main/install.sh | sh -s -- --uninstall
+```
+
+## Build from source on KDE Wayland
 
 On **KDE neon x86-64 with KWin 6.8.4**, run this from the repository root
 in your Wayland session with Docker running:
