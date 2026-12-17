@@ -1,0 +1,8 @@
+{
+	"name": "FastTab KWin (KDE neon)",
+	"build": {
+		"dockerfile": "../Dockerfile",
+		"target": "kwin"
+	},
+	"remoteUser": "ubuntu"
+}

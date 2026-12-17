@@ -1,6 +1,6 @@
 # FastTab on Wayland
 
-**Status: proposal.** Target KDE Plasma 6 Wayland first. Build a native KWin
+**Status: milestone 1 in progress.** Target KDE Plasma 6 Wayland first. Build a native KWin
 effect with a small C++ integration layer, a shared Zig core, and GPU rendering.
 Keep the existing X11 daemon independently buildable. No JavaScript or QML in
 FastTab's switcher.
@@ -209,6 +209,19 @@ These are acceptance targets, not measured results.
 ## Step-by-step migration plan
 
 Each milestone has an exit check. Keep the X11 build working throughout.
+
+### Development environment and baseline
+
+Use the existing FastTab dev container for X11 and the **FastTab KWin (KDE
+neon)** configuration for native effect work. The latter uses Ubuntu 24.04
+and the KDE neon User archive to match the target system. KWin's private ABI
+changes between versions; compare `kwin_wayland --version` inside the container
+and on the intended desktop before loading a plugin. The archive is rolling.
+
+The X11 baseline on this branch passes `zig fmt --check .`, `zig build`, and
+all 51 tests in the original FastTab dev container with Zig 0.14.1. Zig warns
+that it targets glibc 2.41 instead of the container's 2.42. Hardware timings
+and interaction tests remain open; test-suite timings are not switch latency.
 
 ### Milestone 1 — Prove native switching
 
