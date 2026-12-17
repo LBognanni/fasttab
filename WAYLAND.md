@@ -278,6 +278,15 @@ the first grid draw submission. This excludes KWin's delay and does **not**
 measure GPU completion or presentation. Initial clean-container runs without
 capture took 79–81 ms on first use and 0.5–3.1 ms on the second gesture.
 
+**Cold-start finding:** an instrumented run attributed 72.5 ms of a 76.2 ms
+first submission to KWin's first lookup of two shader variants. FastTab now
+requests both when the effect loads with KWin's GL context current. This moves
+compilation to load time; it does not eliminate compilation. KWin retains
+ownership, and paint still resolves shaders for the current context. Three
+fresh virtual sessions at `DelayTime=0` then submitted the first three-window
+grid in 3.64, 3.36 and 3.47 ms. These are small-sample diagnostics, not
+input-to-presentation benchmarks.
+
 For the next manual check, use a nested, GPU-backed KWin 6.8.4 Wayland session
 with its own configuration and D-Bus session. Point `QT_PLUGIN_PATH` at the
 build's `plugins` directory when starting the nested compositor. Set

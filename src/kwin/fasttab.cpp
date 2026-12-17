@@ -21,6 +21,7 @@ Q_LOGGING_CATEGORY(paintLog, "fasttab.paint", QtWarningMsg)
 
 FastTabEffect::FastTabEffect()
 {
+    prepareFastTabShaders();
     connect(effects, &EffectsHandler::tabBoxAdded, this, &FastTabEffect::tabBoxAdded);
     connect(effects, &EffectsHandler::tabBoxUpdated, this, &FastTabEffect::updateTabBox);
     connect(effects, &EffectsHandler::tabBoxClosed, this, &FastTabEffect::releaseTabBox);

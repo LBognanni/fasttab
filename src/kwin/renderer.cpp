@@ -32,6 +32,20 @@ constexpr qreal GAP = 12;
 constexpr qreal PADDING = 16;
 constexpr qreal MIN_CELL_SCALE = 0.5;
 
+struct GridShaders {
+    GLShader *solid;
+    GLShader *label;
+};
+
+GridShaders gridShaders()
+{
+    auto *manager = ShaderManager::instance();
+    return {
+        manager->shader(ShaderTrait::UniformColor | ShaderTrait::TransformColorspace),
+        manager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace),
+    };
+}
+
 QSizeF gridSize(qsizetype columns, qsizetype rows)
 {
     return QSizeF(columns * (CELL_WIDTH + GAP) - GAP + 2 * PADDING,
@@ -120,6 +134,15 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
 }
 }
 
+void prepareFastTabShaders()
+{
+    // KWin compiles these variants on first lookup and owns them per GL context.
+    // Never retain raw shader pointers across a compositor reset.
+    if (EglContext::currentContext() && EglContext::currentContext() == effects->openglContext()) {
+        gridShaders();
+    }
+}
+
 bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewport,
                  const Region &device_region, LogicalOutput *screen,
                  const QList<EffectWindow *> &windows, EffectWindow *selected)
@@ -168,12 +191,10 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         return true;
     }
 
-    auto *shader_manager = ShaderManager::instance();
-    auto *solid_shader = shader_manager->shader(ShaderTrait::UniformColor | ShaderTrait::TransformColorspace);
+    const auto [solid_shader, label_shader] = gridShaders();
     if (!solid_shader) {
         return false;
     }
-    auto *label_shader = shader_manager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace);
 
     const bool had_blend = glIsEnabled(GL_BLEND);
     const bool had_scissor = glIsEnabled(GL_SCISSOR_TEST);
