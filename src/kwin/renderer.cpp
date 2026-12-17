@@ -26,11 +26,8 @@ namespace KWin
 {
 namespace
 {
-constexpr qreal CELL_WIDTH = 192;
-constexpr qreal CELL_HEIGHT = 132;
-constexpr qreal GAP = 12;
-constexpr qreal PADDING = 16;
-constexpr qreal MIN_CELL_SCALE = 0.5;
+constexpr qreal TITLE_SPACE = 24;
+constexpr qreal BORDER = 3;
 
 struct GridShaders {
     GLShader *solid;
@@ -44,12 +41,6 @@ GridShaders gridShaders()
         manager->shader(ShaderTrait::UniformColor | ShaderTrait::TransformColorspace),
         manager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace),
     };
-}
-
-QSizeF gridSize(qsizetype columns, qsizetype rows)
-{
-    return QSizeF(columns * (CELL_WIDTH + GAP) - GAP + 2 * PADDING,
-                  rows * (CELL_HEIGHT + GAP) - GAP + 2 * PADDING);
 }
 
 // KWin supplies damage in unrotated device coordinates; GL scissoring uses
@@ -98,13 +89,17 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
     {
         QPainter painter(&image);
         QFont font = painter.font();
-        font.setPixelSize(std::max(1, qRound(std::max<qreal>(9, 12 * cell_scale) * viewport.scale())));
+        font.setPixelSize(std::max(1, qRound(16 * cell_scale * viewport.scale())));
         painter.setFont(font);
         painter.setPen(Qt::white);
         const int title_height = painter.fontMetrics().height();
-        const QRect title_rect(0, image.height() - title_height, image.width(), title_height);
+        QRect title_rect(0, image.height() - title_height, image.width(), title_height);
+        if (!show_icon && image.width() > 2 * title_height && !window->icon().isNull()) {
+            window->icon().paint(&painter, QRect(0, title_rect.top(), title_height, title_height));
+            title_rect.setLeft(title_height + qRound(4 * cell_scale * viewport.scale()));
+        }
         painter.drawText(title_rect, Qt::AlignCenter,
-                         painter.fontMetrics().elidedText(window->caption(), Qt::ElideRight, image.width()));
+                         painter.fontMetrics().elidedText(window->caption(), Qt::ElideRight, title_rect.width()));
         if (show_icon && title_rect.top() > 0) {
             QIcon icon = window->icon();
             if (icon.isNull()) {
@@ -134,6 +129,45 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
 }
 }
 
+void GridGeometry::update(const QList<EffectWindow *> &windows, const Rect &output)
+{
+    items.resize(windows.size());
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        const auto frame = windows[i]->frameGeometry();
+        items[i].source_width = std::max(0, qRound(frame.width()));
+        items[i].source_height = std::max(0, qRound(frame.height()));
+    }
+    if (items.isEmpty() || output.isEmpty()) {
+        grid = {};
+        panel = {};
+        return;
+    }
+    fasttab_layout(items.data(), items.size(), &grid);
+    scale = std::min({1.0, output.width() * 0.94 / grid.total_width,
+                      output.height() * 0.94 / grid.total_height});
+    panel = RectF(QPointF(), QSizeF(grid.total_width * scale, grid.total_height * scale));
+    panel.moveCenter(output.center());
+}
+
+RectF GridGeometry::cell(qsizetype index) const
+{
+    const auto &item = items.at(index);
+    return RectF(panel.x() + (item.x - BORDER) * scale, panel.y() + (item.y - BORDER) * scale,
+                 (item.display_width + 2 * BORDER) * scale, (grid.item_height + TITLE_SPACE + 2 * BORDER) * scale);
+}
+
+qsizetype GridGeometry::hitTest(const QPointF &position) const
+{
+    if (panel.contains(position)) {
+        for (qsizetype i = 0; i < items.size(); ++i) {
+            if (cell(i).contains(position)) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 void prepareFastTabShaders()
 {
     // KWin compiles these variants on first lookup and owns them per GL context.
@@ -145,7 +179,8 @@ void prepareFastTabShaders()
 
 bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewport,
                  const Region &device_region, LogicalOutput *screen,
-                 const QList<EffectWindow *> &windows, EffectWindow *selected)
+                 const QList<EffectWindow *> &windows, EffectWindow *selected,
+                 const GridGeometry &geometry, qsizetype hovered)
 {
     if (!screen || windows.isEmpty() || device_region.isEmpty() || effects->isScreenLocked()) {
         return true;
@@ -155,36 +190,8 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         return false;
     }
 
-    const RectF output = screen->geometry();
-    if (output.isEmpty()) {
-        return false;
-    }
-    const QSizeF available(std::min(output.width() * 0.94, 1820.0),
-                           std::min(output.height() * 0.94, 980.0));
-    const auto capacity = [](qreal space, qreal cell_extent) {
-        const qreal cells = (space / MIN_CELL_SCALE + GAP - 2 * PADDING) / (cell_extent + GAP);
-        return std::max<qsizetype>(1, static_cast<qsizetype>(cells));
-    };
-    const qsizetype max_columns = capacity(available.width(), CELL_WIDTH);
-    const qsizetype page_size = max_columns * capacity(available.height(), CELL_HEIGHT);
-    const qsizetype selected_index = selected ? windows.indexOf(selected) : -1;
-    const qsizetype first = selected_index < 0 ? 0 : selected_index / page_size * page_size;
-    const qsizetype count = std::min(windows.size() - first, page_size);
-
-    qreal scale = 0;
-    qsizetype columns = 1;
-    QSizeF grid_size;
-    for (qsizetype candidate = std::min(count, max_columns); candidate > 0; --candidate) {
-        const QSizeF size = gridSize(candidate, (count + candidate - 1) / candidate);
-        const qreal fit = std::min({1.0, available.width() / size.width(), available.height() / size.height()});
-        if (fit > scale) {
-            scale = fit;
-            columns = candidate;
-            grid_size = size * fit;
-        }
-    }
-    RectF panel(QPointF(), grid_size);
-    panel.moveCenter(output.center());
+    const auto &panel = geometry.panel;
+    const qreal scale = geometry.scale;
     const Region damage = device_region & viewport.mapToDeviceCoordinatesAligned(panel);
     const Region clip = framebufferClip(render_target, viewport, damage);
     if (clip.isEmpty()) {
@@ -220,17 +227,12 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     fillRect(render_target, viewport, solid_shader, clip, panel, QColor(34, 34, 34, 217));
 
-    for (qsizetype index = 0; index < count; ++index) {
-        auto *window = windows.at(first + index);
+    for (qsizetype index = 0; index < windows.size(); ++index) {
+        auto *window = windows.at(index);
         if (!window) {
             continue;
         }
-        const qsizetype row = index / columns;
-        const qsizetype items_in_row = std::min(columns, count - row * columns);
-        const qreal row_left = panel.horizontalCenter() - (gridSize(items_in_row, 1).width() / 2 - PADDING) * scale;
-        const RectF cell(row_left + (index % columns) * (CELL_WIDTH + GAP) * scale,
-                         panel.y() + (PADDING + row * (CELL_HEIGHT + GAP)) * scale,
-                         CELL_WIDTH * scale, CELL_HEIGHT * scale);
+        const RectF cell = geometry.cell(index);
         const Region cell_damage = damage & viewport.mapToDeviceCoordinatesAligned(cell);
         const Region cell_clip = framebufferClip(render_target, viewport, cell_damage);
         if (cell_clip.isEmpty()) {
@@ -240,8 +242,9 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         glEnable(GL_SCISSOR_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        if (window == selected) {
-            fillRect(render_target, viewport, solid_shader, cell_clip, cell, QColor(61, 174, 233));
+        if (window == selected || index == hovered) {
+            fillRect(render_target, viewport, solid_shader, cell_clip, cell,
+                     window == selected ? QColor(61, 174, 233) : QColor(45, 98, 130));
         }
         const RectF interior = cell.adjusted(3 * scale, 3 * scale, -3 * scale, -3 * scale);
         fillRect(render_target, viewport, solid_shader, cell_clip, interior, QColor(46, 46, 46));
@@ -250,8 +253,8 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         const auto *item = window->windowItem();
         const auto *surface = item ? item->surfaceItem() : nullptr;
         const bool live = !window->isDeleted() && !frame.isEmpty() && surface && surface->buffer();
-        const RectF content = cell.adjusted(7 * scale, 7 * scale, -7 * scale, -7 * scale);
-        const qreal title_space = 22 * scale;
+        const RectF content = interior;
+        const qreal title_space = TITLE_SPACE * scale;
         if (live) {
             const RectF preview = content.adjusted(0, 0, 0, -title_space);
             WindowPaintData data;

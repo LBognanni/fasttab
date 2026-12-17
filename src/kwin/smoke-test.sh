@@ -68,8 +68,8 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     done
     grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
     grep 'First grid submitted' "$HOME/kwin.log"
-    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 3
-    test "$(grep -c 'Claimed primary TabBox' "$HOME/kwin.log")" -eq \
+    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 5
+    test "$(grep -c 'Claimed TabBox mode' "$HOME/kwin.log")" -eq \
          "$(grep -c 'Released TabBox' "$HOME/kwin.log")"
     effect unloadEffect fasttab_test_driver >/dev/null
     effect isEffectLoaded | grep -q 'boolean false'

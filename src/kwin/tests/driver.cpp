@@ -7,6 +7,7 @@
 #include <effect/effectwindow.h>
 #include <keyboard_input.h>
 #include <main.h>
+#include <pointer_input.h>
 #include <wayland/seat.h>
 #include <wayland_server.h>
 
@@ -115,6 +116,11 @@ private:
         HoldingForClose,
         WaitingForRemoval,
         CheckingRemoval,
+        HoldingForEnter,
+        CheckingEnterCommit,
+        CheckingEnterRelease,
+        HoldingForClick,
+        CheckingClick,
         HoldingStockSwitcher,
         CheckingStockCancel,
     };
@@ -254,16 +260,41 @@ private:
             return;
         }
 
+        const auto thirdWindow = order[(initialIndex + 2) % order.size()];
+        tap(KEY_RIGHT);
+        if (id(effects->currentTabBoxWindow()) != thirdWindow) {
+            fail("Right did not advance selection by one dialog");
+            return;
+        }
+        tap(KEY_LEFT);
+        if (id(effects->currentTabBoxWindow()) != nextWindow) {
+            fail("Left did not reverse selection by one dialog");
+            return;
+        }
         tap(KEY_TAB);
-        if (id(effects->currentTabBoxWindow()) != order[(initialIndex + 2) % order.size()]) {
+        if (id(effects->currentTabBoxWindow()) != thirdWindow) {
             fail("Tab did not advance to the third dialog");
             return;
         }
         key(KEY_LEFTSHIFT, KeyboardKeyState::Pressed);
         tap(KEY_TAB);
+        const auto reverseSelection = id(effects->currentTabBoxWindow());
         key(KEY_LEFTSHIFT, KeyboardKeyState::Released);
+        if (reverseSelection != nextWindow || id(effects->currentTabBoxWindow()) != nextWindow) {
+            fail("Shift+Tab did not reverse exactly once across Tab and Shift release");
+            return;
+        }
+
+        key(KEY_LEFTSHIFT, KeyboardKeyState::Pressed);
+        const auto selectionOnShiftPress = id(effects->currentTabBoxWindow());
+        key(KEY_LEFTSHIFT, KeyboardKeyState::Released);
+        if (selectionOnShiftPress != nextWindow || id(effects->currentTabBoxWindow()) != original) {
+            fail("Shift tap did not reverse exactly once on release");
+            return;
+        }
+        tap(KEY_TAB);
         if (id(effects->currentTabBoxWindow()) != nextWindow || m_activations != 0) {
-            fail("Shift+Tab did not reverse selection without activating a dialog");
+            fail("navigation did not restore the next dialog without activating it");
             return;
         }
         m_committed = nextWindow;
@@ -357,9 +388,87 @@ private:
             if (!hasKeyboardFocus(m_original) || m_clock.elapsed() < 100) {
                 return;
             }
-            if (m_opened != m_closed || effects->isEffectActive(fastTabId)
+            if (m_opened != m_closed || m_activations != 2 || effects->isEffectActive(fastTabId)
                 || !input()->keyboard()->pressedKeys().isEmpty()) {
-                fail("switcher or keys remained active after window removal");
+                fail("window removal left the switcher or keys active or activated another dialog");
+                return;
+            }
+            startGesture(Step::HoldingForEnter);
+            break;
+        case Step::HoldingForEnter:
+            if (!effects->isEffectActive(fastTabId) || m_clock.elapsed() - m_shownAt < minimumVisibleMs) {
+                return;
+            }
+            m_enterCommitted = id(effects->currentTabBoxWindow());
+            if (m_opened != m_closed + 1 || m_mode != TabBoxWindowsMode
+                || id(effects->activeWindow()) != m_original || m_activations != 2
+                || !m_clients.contains(m_enterCommitted) || m_enterCommitted == m_original
+                || m_enterCommitted == m_committed) {
+                fail("expected Enter to commit the other surviving dialog");
+                return;
+            }
+            tap(KEY_ENTER);
+            if (m_opened != m_closed || effects->isEffectActive(fastTabId)) {
+                fail("Enter did not close FastTab while Alt was held");
+                return;
+            }
+            next(Step::CheckingEnterCommit);
+            break;
+        case Step::CheckingEnterCommit:
+            if (!hasKeyboardFocus(m_enterCommitted)) {
+                return;
+            }
+            if (m_activations != 3 || !input()->keyboard()->pressedKeys().contains(KEY_LEFTALT)) {
+                fail("Enter did not activate the selected dialog exactly once while Alt was held");
+                return;
+            }
+            releaseAlt();
+            next(Step::CheckingEnterRelease);
+            break;
+        case Step::CheckingEnterRelease:
+            if (m_clock.elapsed() < 100) {
+                return;
+            }
+            if (!hasKeyboardFocus(m_enterCommitted) || m_activations != 3 || m_opened != m_closed
+                || effects->isEffectActive(fastTabId) || !input()->keyboard()->pressedKeys().isEmpty()) {
+                fail("Alt release after Enter changed focus or left the switcher or keys active");
+                return;
+            }
+            startGesture(Step::HoldingForClick);
+            break;
+        case Step::HoldingForClick: {
+            if (!effects->isEffectActive(fastTabId) || m_clock.elapsed() - m_shownAt < minimumVisibleMs) {
+                return;
+            }
+            const auto windows = effects->currentTabBoxWindowList();
+            if (windows.size() != 2) {
+                fail("expected two remaining dialogs for pointer test");
+                return;
+            }
+            // The 1024x768 virtual output has two equally sized cells centered
+            // around x=512. Move into the other dialog while keeping keyboard focus.
+            const bool first = id(windows.first()) == m_original;
+            auto *pointer = input()->pointer();
+            const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch());
+            pointer->processMotionAbsolute(QPointF(first ? 432 : 592, 384), now);
+            tap(KEY_RIGHT);
+            if (id(effects->currentTabBoxWindow()) != m_enterCommitted) {
+                fail("pointer hover overrode keyboard navigation");
+                return;
+            }
+            pointer->processButton(BTN_LEFT, PointerButtonState::Pressed, now);
+            pointer->processButton(BTN_LEFT, PointerButtonState::Released, now);
+            next(Step::CheckingClick);
+            break;
+        }
+        case Step::CheckingClick:
+            if (!hasKeyboardFocus(m_original) || m_opened != m_closed) {
+                return;
+            }
+            releaseAlt();
+            if (m_activations != 4 || effects->isEffectActive(fastTabId)) {
+                fail("click did not commit exactly once");
                 return;
             }
             effects->unloadEffect(fastTabId);
@@ -386,7 +495,8 @@ private:
                 return;
             }
             m_timer.stop();
-            qInfo("FASTTAB INTEGRATION PASS: forward, reverse, commit, cancel, quick switch, close mid-gesture, stock fallback");
+            qInfo("FASTTAB INTEGRATION PASS: Tab, arrows, Shift tap, Shift+Tab, Alt and Enter commit, "
+                  "cancel, quick switch, close mid-gesture, pointer click, stock fallback");
             break;
         }
     }
@@ -398,6 +508,7 @@ private:
     QSet<QUuid> m_clients;
     QUuid m_original;
     QUuid m_committed;
+    QUuid m_enterCommitted;
     qint64 m_shownAt = 0;
     int m_mode = -1;
     int m_opened = 0;

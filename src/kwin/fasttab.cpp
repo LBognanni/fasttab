@@ -6,7 +6,11 @@
 #include <core/output.h>
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
+#include <input.h>
+#include <input_event.h>
+#include <linux/input-event-codes.h>
 
+#include <QKeyEvent>
 #include <QLoggingCategory>
 #include <QUuid>
 
@@ -24,6 +28,7 @@ FastTabEffect::FastTabEffect()
     prepareFastTabShaders();
     connect(effects, &EffectsHandler::tabBoxAdded, this, &FastTabEffect::tabBoxAdded);
     connect(effects, &EffectsHandler::tabBoxUpdated, this, &FastTabEffect::updateTabBox);
+    connect(effects, &EffectsHandler::tabBoxKeyEvent, this, &FastTabEffect::handleKey);
     connect(effects, &EffectsHandler::tabBoxClosed, this, &FastTabEffect::releaseTabBox);
     connect(effects, &EffectsHandler::windowClosed, this, [this](EffectWindow *window) {
         disconnect(window, nullptr, this, nullptr);
@@ -68,7 +73,8 @@ bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,
         return false;
     }
     if (isActive() && screen == m_screen) {
-        const bool painted = paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows, m_selected);
+        const bool painted = paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows,
+                                          m_selected, m_geometry, m_hovered);
         if (painted && m_firstPaintTimer.isValid() && !deviceRegion.isEmpty()) {
             // CPU-side submission only. Never stall the GPU for a timestamp.
             const auto elapsed = m_firstPaintTimer.nsecsElapsed();
@@ -82,7 +88,8 @@ bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,
 
 void FastTabEffect::tabBoxAdded(int mode)
 {
-    if (mode != TabBoxWindowsMode || m_tabBoxReferenced || effects->isScreenLocked()
+    if ((mode != TabBoxWindowsMode && mode != TabBoxCurrentAppWindowsMode)
+        || m_tabBoxReferenced || effects->isScreenLocked()
         || !effects->screenAt(effects->cursorPos().toPoint())) {
         return;
     }
@@ -100,9 +107,96 @@ void FastTabEffect::tabBoxAdded(int mode)
     // TabBox checks the reference count as soon as tabBoxAdded() returns.
     effects->refTabBox();
     m_tabBoxReferenced = true;
-    qCDebug(fasttabLog) << "Claimed primary TabBox";
+    qCDebug(fasttabLog) << "Claimed TabBox mode" << mode;
+    // TabBox forwards presses only. Observe releases during our gesture so a
+    // standalone Shift tap works without replaying KWin's own Shift+Tab.
+    m_keyState = connect(input(), &InputRedirection::keyStateChanged, this,
+                         [this](uint32_t code, KeyboardKeyState state) {
+        if (state == KeyboardKeyState::Pressed) {
+            setHover(-1);
+            m_pendingShift = (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) ? code : 0;
+        } else if (state == KeyboardKeyState::Released && code == m_pendingShift && m_pendingShift) {
+            m_pendingShift = 0;
+            moveSelection(0);
+        }
+    });
+    effects->startMouseInterception(this, Qt::ArrowCursor);
     updateTabBox();
     updateScreen();
+}
+
+void FastTabEffect::handleKey(QKeyEvent *event)
+{
+    if (!isActive() || event->type() != QEvent::KeyPress) {
+        return;
+    }
+    switch (event->key()) {
+    case Qt::Key_Left: moveSelection(0); break;
+    case Qt::Key_Right: moveSelection(1); break;
+    case Qt::Key_Up: moveSelection(2); break;
+    case Qt::Key_Down: moveSelection(3); break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        acceptSelection();
+        break;
+    }
+}
+
+void FastTabEffect::moveSelection(int direction)
+{
+    const auto index = m_windows.indexOf(m_selected);
+    if (index >= 0) {
+        const auto next = fasttab_move(index, m_geometry.grid.columns, m_windows.size(), direction);
+        effects->setTabBoxWindow(m_windows.at(next));
+    }
+}
+
+void FastTabEffect::acceptSelection()
+{
+    QPointer<EffectWindow> selected = m_selected;
+    if (!isActive() || !selected) {
+        return;
+    }
+    // closeTabBox() only dismisses the UI; unlike modifier release it does not activate.
+    effects->closeTabBox();
+    if (selected && !selected->isDeleted() && !effects->isScreenLocked()) {
+        effects->activateWindow(selected);
+    }
+}
+
+void FastTabEffect::setHover(qsizetype index)
+{
+    if (m_hovered != index) {
+        m_hovered = index;
+        effects->defineCursor(index < 0 ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        repaintOverlay();
+    }
+}
+
+void FastTabEffect::pointerMotion(PointerMotionEvent *event)
+{
+    if (isActive() && !event->warp && !event->delta.isNull()) {
+        updateScreen();
+        setHover(m_geometry.hitTest(event->position));
+    }
+}
+
+void FastTabEffect::pointerButton(PointerButtonEvent *event)
+{
+    if (!isActive() || event->button != Qt::LeftButton || event->state != PointerButtonState::Pressed) {
+        return;
+    }
+    const auto index = m_geometry.hitTest(event->position);
+    if (index >= 0) {
+        QPointer<EffectWindow> target = m_windows.at(index);
+        effects->setTabBoxWindow(target);
+        // Do not remove this effect from KWin's pointer dispatch list during iteration.
+        QMetaObject::invokeMethod(this, [this, target] {
+            if (target && target == m_selected) {
+                acceptSelection();
+            }
+        }, Qt::QueuedConnection);
+    }
 }
 
 void FastTabEffect::updateTabBox()
@@ -131,6 +225,7 @@ void FastTabEffect::updateTabBox()
             }
         }
         m_windows = std::move(windows);
+        updateLayout();
     } else if (selected == m_selected) {
         return;
     }
@@ -155,12 +250,17 @@ void FastTabEffect::releaseTabBox()
     }
 
     m_tabBoxReferenced = false;
+    disconnect(m_keyState);
+    m_pendingShift = 0;
+    m_hovered = -1;
+    effects->stopMouseInterception(this);
     m_firstPaintTimer.invalidate();
     effects->unrefTabBox();
     for (EffectWindow *window : std::as_const(m_windows)) {
         disconnect(window, nullptr, this, nullptr);
     }
     m_windows.clear();
+    m_geometry = {};
     m_selected = nullptr;
     disconnect(m_screenGeometryChanged);
     repaintOverlay();
@@ -191,6 +291,13 @@ void FastTabEffect::updateScreen()
         }
     }
     m_screenGeometry = geometry;
+    updateLayout();
+}
+
+void FastTabEffect::updateLayout()
+{
+    m_geometry.update(m_windows, m_screenGeometry);
+    setHover(-1);
     repaintOverlay();
 }
 
@@ -209,7 +316,7 @@ void FastTabEffect::removeWindow(EffectWindow *window)
     if (m_selected == window) {
         m_selected = nullptr;
     }
-    repaintOverlay();
+    updateLayout();
 }
 
 void FastTabEffect::watchWindow(EffectWindow *window)
@@ -219,7 +326,7 @@ void FastTabEffect::watchWindow(EffectWindow *window)
         removeWindow(window);
     });
     connect(window, &EffectWindow::windowDamaged, this, &FastTabEffect::repaintOverlay);
-    connect(window, &EffectWindow::windowFrameGeometryChanged, this, &FastTabEffect::repaintOverlay);
+    connect(window, &EffectWindow::windowFrameGeometryChanged, this, &FastTabEffect::updateLayout);
     connect(window, &EffectWindow::minimizedChanged, this, &FastTabEffect::repaintOverlay);
 }
 
