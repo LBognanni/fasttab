@@ -11,10 +11,22 @@ HOME=$(mktemp -d)
 trap 'rm -rf "$HOME"' EXIT
 export XDG_RUNTIME_DIR=$HOME/run XDG_CONFIG_HOME=$HOME/.config
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
-unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+unset WAYLAND_DISPLAY DISPLAY WAYLAND_SOCKET
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+bus_pid=$(dbus-daemon --session --fork --print-pid --address="$DBUS_SESSION_BUS_ADDRESS")
+trap 'kill "$bus_pid"; rm -rf "$HOME"' EXIT
+if [[ ${2:-} == --integration ]]; then
+    export FASTTAB_KWIN_INTEGRATION_TEST=1
+    export QT_LOGGING_RULES='fasttab.paint.debug=true;fasttab.kwin.debug=true'
+    printf '[TabBox]\nDelayTime=%s\n' "${DELAY_MS:-90}" >"$XDG_CONFIG_HOME/kwinrc"
+fi
 
-dbus-run-session -- bash -eu <<'SESSION'
-kwin_wayland --virtual --socket fasttab-test --no-kactivities >"$HOME/kwin.log" 2>&1 &
+bash -eu <<'SESSION'
+args=()
+if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
+    args+=(--xwayland 'env QT_QPA_PLATFORM=xcb kdialog --title "FastTab Test C" --msgbox "Test dialog C"')
+fi
+kwin_wayland --virtual --socket fasttab-integration --no-kactivities "${args[@]}" >"$HOME/kwin.log" 2>&1 &
 pid=$!
 cleanup() {
     if [ "$?" -ne 0 ]; then tail -60 "$HOME/kwin.log" >&2; fi
@@ -25,7 +37,7 @@ trap cleanup EXIT
 
 effect() {
     dbus-send --session --print-reply --reply-timeout=3000 --dest=org.kde.KWin /Effects \
-        "org.kde.kwin.Effects.$1" string:fasttab
+        "org.kde.kwin.Effects.$1" "string:${2:-fasttab}"
 }
 for i in {1..100}; do
     kill -0 "$pid"
@@ -42,6 +54,24 @@ for cycle in 1 2; do
     effect isEffectLoaded | grep -q 'boolean false'
     echo "FastTab load/unload cycle $cycle passed"
 done
+if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
+    effect loadEffect | grep -q 'boolean true'
+    for letter in A B; do
+        QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=fasttab-integration \
+            kdialog --title "FastTab Test $letter" --msgbox "Test dialog $letter" 2>>"$HOME/clients.log" &
+    done
+    effect loadEffect fasttab_test_driver | grep -q 'boolean true'
+    for i in {1..140}; do
+        kill -0 "$pid"
+        if grep -q 'FASTTAB INTEGRATION' "$HOME/kwin.log"; then break; fi
+        sleep 0.1
+    done
+    grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
+    grep 'First grid submitted' "$HOME/kwin.log"
+    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 2
+    effect unloadEffect fasttab_test_driver >/dev/null
+    effect unloadEffect >/dev/null
+fi
 if grep -q 'Failed to find a working output layer configuration' "$HOME/kwin.log"; then
     echo 'KWin loaded the effect but could not render the virtual output.' >&2
     exit 1

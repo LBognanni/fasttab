@@ -19,3 +19,8 @@ set_target_properties(fasttab PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/kwin/effects/plugins"
 )
 install(TARGETS fasttab DESTINATION "${KDE_INSTALL_PLUGINDIR}/kwin/effects/plugins")
+
+option(FASTTAB_BUILD_INTEGRATION_TESTS "Build the virtual KWin test driver" OFF)
+if(FASTTAB_BUILD_INTEGRATION_TESTS)
+    add_subdirectory(tests)
+endif()

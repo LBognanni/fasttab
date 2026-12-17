@@ -5,6 +5,7 @@
 #include <core/rect.h>
 #include <effect/effect.h>
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QPointer>
 
@@ -36,6 +37,7 @@ private:
     void watchWindow(EffectWindow *window);
 
     bool m_tabBoxReferenced = false;
+    QElapsedTimer m_firstPaintTimer;
     QList<EffectWindow *> m_windows;
     EffectWindow *m_selected = nullptr;
     QPointer<LogicalOutput> m_screen;

@@ -17,6 +17,7 @@ namespace KWin
 {
 
 Q_LOGGING_CATEGORY(fasttabLog, "fasttab.kwin", QtWarningMsg)
+Q_LOGGING_CATEGORY(paintLog, "fasttab.paint", QtWarningMsg)
 
 FastTabEffect::FastTabEffect()
 {
@@ -66,7 +67,14 @@ bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,
         return false;
     }
     if (isActive() && screen == m_screen) {
-        return paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows, m_selected);
+        const bool painted = paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows, m_selected);
+        if (painted && m_firstPaintTimer.isValid() && !deviceRegion.isEmpty()) {
+            // CPU-side submission only. Never stall the GPU for a timestamp.
+            const auto elapsed = m_firstPaintTimer.nsecsElapsed();
+            m_firstPaintTimer.invalidate();
+            qCDebug(paintLog) << "First grid submitted:" << elapsed << "ns, windows:" << m_windows.size();
+        }
+        return painted;
     }
     return true;
 }
@@ -78,6 +86,9 @@ void FastTabEffect::tabBoxAdded(int mode)
         return;
     }
 
+    if (paintLog().isDebugEnabled()) {
+        m_firstPaintTimer.start();
+    }
     const auto windows = effects->currentTabBoxWindowList();
     if (std::none_of(windows.cbegin(), windows.cend(), [](const EffectWindow *window) {
             return window && !window->isDeleted();
@@ -143,6 +154,7 @@ void FastTabEffect::releaseTabBox()
     }
 
     m_tabBoxReferenced = false;
+    m_firstPaintTimer.invalidate();
     effects->unrefTabBox();
     for (EffectWindow *window : std::as_const(m_windows)) {
         disconnect(window, nullptr, this, nullptr);

@@ -251,17 +251,32 @@ and interaction tests remain open; test-suite timings are not switch latency.
   using OpenGL ES. The NVIDIA driver needs its matching GBM and EGL libraries
   as well as the render node. The helper below mounts these read-only on KDE
   neon and does not expose the host display, D-Bus session, or network.
+- **Mixed-client integration passed:** KWin 6.8.4, NVIDIA 580.196.07, GCC 13,
+  1024×768 virtual output at scale 1. Two native dialogs and one XWayland
+  dialog cycled forward and backward. Alt release activated the selected
+  window exactly once and Escape preserved keyboard focus. Both 90 ms and
+  zero TabBox delay passed. A separate test-only framebuffer inspection
+  confirmed three distinct previews, titles, and the selected border.
 
 To reproduce the lifecycle check, build the image above and run this from the
 repository root. Override `RENDER_NODE` and `NVIDIA_DEVICE` for other GPUs.
 
 ```sh
 bash .devcontainer/kwin/run.sh bash -ec '
-    cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DFASTTAB_BUILD_INTEGRATION_TESTS=ON
     cmake --build /tmp/fasttab-build
-    timeout -k 2 20 bash src/kwin/smoke-test.sh /tmp/fasttab-build
+    timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
+    DELAY_MS=0 timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
   '
 ```
+
+The driver is opt-in, has no install rule and runs only in a private virtual
+KWin container session. Without `--integration`, the script only checks plugin
+loading. `fasttab.paint.debug=true` logs time from TabBox notification through
+the first grid draw submission. This excludes KWin's delay and does **not**
+measure GPU completion or presentation. Initial clean-container runs without
+capture took 79–81 ms on first use and 0.5–3.1 ms on the second gesture.
 
 For the next manual check, use a nested, GPU-backed KWin 6.8.4 Wayland session
 with its own configuration and D-Bus session. Point `QT_PLUGIN_PATH` at the
@@ -285,10 +300,10 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect fasttab
    session with matching development headers and an isolated configuration.
 3. [ ] Build a minimal C++ effect with CMake and plugin metadata. Verify load,
    disable, unload, and recovery to the default switcher before adding drawing.
-4. [ ] Connect TabBox signals. Claim only the normal switcher mode when ready.
+4. [x] Connect TabBox signals. Claim only the normal switcher mode when ready.
    Log the ordered list, selection, and close events. Check behavior with both
    the default delay and `DelayTime=0`.
-5. [ ] Draw a basic grid on the pointer's output. Highlight KWin's selection,
+5. [x] Draw a basic grid on the pointer's output. Highlight KWin's selection,
    render scaled windows directly, and use a fallback for unavailable content.
 6. [ ] Test Tab, Shift+Tab, rapid Alt release, Escape, and a window closing
    mid-gesture. Confirm that KWin commits or cancels exactly once.

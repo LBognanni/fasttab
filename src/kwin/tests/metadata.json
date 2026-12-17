@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Name": "FastTab Integration Test Driver",
+        "Description": "Exercises the FastTab switcher in a private virtual KWin test session",
+        "License": "GPL-3.0-only",
+        "EnabledByDefault": false
+    }
+}
