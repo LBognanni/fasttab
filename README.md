@@ -2,6 +2,11 @@
 
 A lightning fast Alt+Tab switcher for X11 written in Zig using Raylib.
 
+**KDE Wayland preview:** The native KWin 6.8.4 effect shares FastTab's Zig
+layout and navigation. See [WAYLAND.md](WAYLAND.md#development-environment-and-baseline)
+for the separate build, shortcut bindings, and isolated test instructions.
+The daemon instructions below apply to X11.
+
 
 https://github.com/user-attachments/assets/6327cd4b-4750-40c8-ab30-f8d80463887d
 

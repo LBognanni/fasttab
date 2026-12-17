@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <core/inputdevice.h>
+#include <core/output.h>
 #include <core/outputbackend.h>
 #include <effect/effect.h>
 #include <effect/effecthandler.h>
@@ -122,6 +123,7 @@ private:
         CheckingEnterCommit,
         CheckingEnterRelease,
         HoldingForClick,
+        Clicking,
         CheckingClick,
         HoldingStockSwitcher,
         CheckingStockCancel,
@@ -496,18 +498,48 @@ private:
                 fail("expected two remaining dialogs for pointer test");
                 return;
             }
-            // The 1024x768 virtual output has two equally sized cells centered
-            // around x=512. Move into the other dialog while keeping keyboard focus.
+            // Move across outputs when possible. The remaining two slots sit
+            // on either side of the panel center in logical coordinates.
             const bool first = id(windows.first()) == m_original;
             auto *pointer = input()->pointer();
             const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now().time_since_epoch());
-            pointer->processMotionAbsolute(QPointF(first ? 432 : 592, 384), now);
+            const auto screens = effects->screens();
+            auto *destination = screens.first();
+            if (qEnvironmentVariableIntValue("OUTPUT_COUNT") == 2) {
+                if (screens.size() != 2) {
+                    fail("missing second output");
+                    return;
+                }
+                if (destination->scale() == 1.0) {
+                    destination = screens.last();
+                }
+                if (destination->scale() != 1.25) {
+                    fail("expected a 125% scale output");
+                    return;
+                }
+                auto *other = screens.first() == destination ? screens.last() : screens.first();
+                pointer->processMotionAbsolute(other->geometry().center(), now);
+            }
+            const auto center = destination->geometry().center();
+            qInfo() << "Pointer test outputs:" << screens.size() << "scale:" << destination->scale()
+                    << "center:" << center;
+            pointer->processMotionAbsolute(QPointF(center) + QPointF(first ? -80 : 80, 0), now);
+            next(Step::Clicking);
+            break;
+        }
+        case Step::Clicking: {
+            if (m_clock.elapsed() < 150) {
+                return;
+            }
             tap(KEY_RIGHT);
             if (id(effects->currentTabBoxWindow()) != m_enterCommitted) {
                 fail("pointer hover overrode keyboard navigation");
                 return;
             }
+            auto *pointer = input()->pointer();
+            const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch());
             pointer->processButton(BTN_LEFT, PointerButtonState::Pressed, now);
             pointer->processButton(BTN_LEFT, PointerButtonState::Released, now);
             next(Step::CheckingClick);

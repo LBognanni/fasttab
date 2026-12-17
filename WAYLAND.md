@@ -276,6 +276,11 @@ and interaction tests remain open; test-suite timings are not switch latency.
   once even with Alt still down. Mouse hover is a secondary highlight, never
   the keyboard selection. A click on another cell commits it. The integration
   driver checks keyboard priority and click activation for both delay settings.
+- **Mixed-DPI input passed:** with two virtual outputs, the test moves the
+  pointer from a 100% output to a 125% output, verifies the destination scale
+  reported by KWin, then clicks a cell on that output. `kscreen-doctor` sets
+  the scale inside the isolated session; `kwin_wayland --scale` alone only
+  changed the virtual framebuffer dimensions on this version.
 
 ![Virtual KWin test: native dialog A selected between dialog B and XWayland client C](src/kwin/tests/virtual-grid.png)
 
@@ -308,7 +313,7 @@ bash .devcontainer/kwin/run.sh bash -ec '
       -DFASTTAB_BUILD_INTEGRATION_TESTS=ON
     cmake --build /tmp/fasttab-build
     timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
-    DELAY_MS=0 timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
+    OUTPUT_COUNT=2 DELAY_MS=0 timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
   '
 ```
 

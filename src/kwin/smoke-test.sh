@@ -27,7 +27,7 @@ SHORTCUTS
 fi
 
 bash -eu <<'SESSION'
-args=()
+args=(--output-count "${OUTPUT_COUNT:-1}")
 if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     args+=(--xwayland "env QT_QPA_PLATFORM=xcb \"$QT_PLUGIN_PATH/../tests/fasttab_xclient\"")
 fi
@@ -52,6 +52,10 @@ done
 effect isEffectLoaded | grep -q 'boolean false'
 dbus-send --session --print-reply --dest=org.kde.KWin /KWin org.kde.KWin.supportInformation |
     grep -E 'Compositing Type:|OpenGL renderer string:'
+if [[ ${OUTPUT_COUNT:-1} == 2 ]]; then
+    QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=fasttab-integration \
+        kscreen-doctor output.Virtual-1.scale.1.25
+fi
 for cycle in 1 2; do
     effect loadEffect | grep -q 'boolean true'
     effect isEffectLoaded | grep -q 'boolean true'
@@ -72,6 +76,7 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
         sleep 0.1
     done
     grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
+    grep 'Pointer test outputs:' "$HOME/kwin.log"
     grep 'First grid submitted' "$HOME/kwin.log"
     test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 6
     test "$(grep -c 'Claimed TabBox mode' "$HOME/kwin.log")" -eq \
