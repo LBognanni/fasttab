@@ -247,18 +247,16 @@ and interaction tests remain open; test-suite timings are not switch latency.
 - **Passed:** a clean Release build and two plugin load/unload cycles in a
   private KWin 6.8.4 virtual session. The smoke test checks that FastTab starts
   disabled and that KWin reports the expected state after each D-Bus call.
-- **Still needed:** verify drawing, input, focus, and recovery to the stock
-  switcher. Xvfb lacks DRI3 1.2, required by KWin's nested X11 backend. The
-  virtual backend loaded effects but reported output-layer rendering failures
-  on the NVIDIA test system. This is not a visual pass.
+- **GPU setup:** KWin's virtual backend now runs on the GeForce RTX 3060 Ti
+  using OpenGL ES. The NVIDIA driver needs its matching GBM and EGL libraries
+  as well as the render node. The helper below mounts these read-only on KDE
+  neon and does not expose the host display, D-Bus session, or network.
 
-To reproduce the lifecycle check, build the Docker image above and expose the
-GPU render node to the test container (adjust the path if needed):
+To reproduce the lifecycle check, build the image above and run this from the
+repository root. Override `RENDER_NODE` and `NVIDIA_DEVICE` for other GPUs.
 
 ```sh
-node=/dev/dri/renderD128
-docker run --rm --device="$node" --group-add "$(stat -c %g "$node")" \
-  -v "$PWD:/src:ro" -w /src fasttab-kwin-dev bash -ec '
+bash .devcontainer/kwin/run.sh bash -ec '
     cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build /tmp/fasttab-build
     timeout -k 2 20 bash src/kwin/smoke-test.sh /tmp/fasttab-build

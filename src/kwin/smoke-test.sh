@@ -33,6 +33,8 @@ for i in {1..100}; do
     sleep 0.1
 done
 effect isEffectLoaded | grep -q 'boolean false'
+dbus-send --session --print-reply --dest=org.kde.KWin /KWin org.kde.KWin.supportInformation |
+    grep -E 'Compositing Type:|OpenGL renderer string:'
 for cycle in 1 2; do
     effect loadEffect | grep -q 'boolean true'
     effect isEffectLoaded | grep -q 'boolean true'
@@ -40,4 +42,8 @@ for cycle in 1 2; do
     effect isEffectLoaded | grep -q 'boolean false'
     echo "FastTab load/unload cycle $cycle passed"
 done
+if grep -q 'Failed to find a working output layer configuration' "$HOME/kwin.log"; then
+    echo 'KWin loaded the effect but could not render the virtual output.' >&2
+    exit 1
+fi
 SESSION

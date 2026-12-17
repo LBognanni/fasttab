@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 		build-essential cmake ninja-build git kwin-dev kwin-wayland \
 		dbus-daemon dbus-bin xwayland kdialog libgl1-mesa-dri && \
 	rm -rf /var/lib/apt/lists/*
+RUN install -d -m 1777 /tmp/.X11-unix
 USER ubuntu
 
 FROM ubuntu:${UBUNTU_VERSION} AS x11

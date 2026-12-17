@@ -1,6 +1,5 @@
 {
     "KPlugin": {
-        "Id": "fasttab",
         "Name": "FastTab",
         "Description": "Show KWin's window switcher as a grid of live thumbnails",
         "Category": "Window Management",
