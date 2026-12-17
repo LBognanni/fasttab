@@ -31,12 +31,17 @@ namespace
 {
 constexpr qreal TITLE_SPACE = 24;
 constexpr qreal BORDER = 3;
+// Match the X11 renderer's raylib roundness and bottom-centered icon overlay.
+constexpr qreal ROUNDNESS = 0.08;
+constexpr qreal ICON_HEIGHT_RATIO = 0.25;
+constexpr qreal ICON_BOTTOM_OVERHANG = 0.05;
 constexpr int WINDOW_FLAGS = Effect::PAINT_WINDOW_TRANSFORMED | Effect::PAINT_WINDOW_OPAQUE
     | Effect::PAINT_WINDOW_TRANSLUCENT;
 Q_LOGGING_CATEGORY(filterLog, "fasttab.filter", QtWarningMsg)
 
 struct GridShaders {
-    GLShader *solid;
+    GLShader *rounded;
+    GLShader *outline;
     GLShader *label;
 };
 
@@ -44,7 +49,8 @@ GridShaders gridShaders()
 {
     auto *manager = ShaderManager::instance();
     return {
-        manager->shader(ShaderTrait::UniformColor | ShaderTrait::TransformColorspace),
+        manager->shader(ShaderTrait::UniformColor | ShaderTrait::RoundedCorners | ShaderTrait::TransformColorspace),
+        manager->shader(ShaderTrait::Border | ShaderTrait::TransformColorspace),
         manager->shader(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace),
     };
 }
@@ -58,18 +64,26 @@ Region framebufferClip(const RenderTarget &target, const RenderViewport &viewpor
                                     target.transformedSize());
 }
 
-void fillRect(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
-              const Region &clip, const RectF &rect, const QColor &color)
+void roundedRect(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
+                 const Region &clip, const RectF &rect, const QColor &color, int stroke = 0)
 {
     const RectF scaled = rect.scaled(viewport.scale());
+    const auto bounds = scaled.adjusted(-stroke, -stroke, stroke, stroke);
+    const float radius = std::min(scaled.width(), scaled.height()) * ROUNDNESS / 2;
     const std::array vertices{
-        QVector2D(scaled.topLeft()), QVector2D(scaled.bottomLeft()),
-        QVector2D(scaled.topRight()), QVector2D(scaled.bottomRight()),
+        QVector2D(bounds.topLeft()), QVector2D(bounds.bottomLeft()),
+        QVector2D(bounds.topRight()), QVector2D(bounds.bottomRight()),
     };
     ShaderBinder binder(shader);
     shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, viewport.projectionMatrix());
     shader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
     shader->setUniform(GLShader::ColorUniform::Color, color);
+    shader->setUniform(GLShader::Vec4Uniform::Box,
+                       QVector4D(scaled.center().x(), scaled.center().y(), scaled.width() / 2, scaled.height() / 2));
+    shader->setUniform(GLShader::Vec4Uniform::CornerRadius, QVector4D(radius, radius, radius, radius));
+    if (stroke) {
+        shader->setUniform(GLShader::IntUniform::Thickness, stroke);
+    }
 
     auto *vbo = GLVertexBuffer::streamingBuffer();
     vbo->reset();
@@ -78,10 +92,16 @@ void fillRect(const RenderTarget &target, const RenderViewport &viewport, GLShad
 }
 
 void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
-                const Region &clip, const RectF &rect, EffectWindow *window, bool show_icon,
-                qreal cell_scale)
+                 const Region &clip, const RectF &rect, EffectWindow *window, bool live,
+                 qreal cell_scale)
 {
-    const Rect pixels = rect.scaled(viewport.scale()).rounded();
+    const qreal titleSpace = TITLE_SPACE * cell_scale;
+    const qreal previewHeight = rect.height() - titleSpace;
+    const qreal iconSize = std::min(rect.width(), previewHeight * (live ? ICON_HEIGHT_RATIO : 0.55));
+    const qreal iconTop = live ? previewHeight - iconSize + previewHeight * ICON_BOTTOM_OVERHANG
+                               : (previewHeight - iconSize) / 2;
+    // Upload only the strip from the icon's top to the bottom of the title.
+    const Rect pixels = rect.adjusted(0, iconTop, 0, 0).scaled(viewport.scale()).rounded();
     if (pixels.isEmpty() || clip.isEmpty()) {
         return;
     }
@@ -94,29 +114,23 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
     image.fill(Qt::transparent);
     {
         QPainter painter(&image);
+        QIcon icon = window->icon();
+        if (icon.isNull()) {
+            icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
+        }
+        const int side = std::min(image.width(), qRound(iconSize * viewport.scale()));
+        icon.paint(&painter, QRect((image.width() - side) / 2, 0, side, side));
+
         QFont font = painter.font();
-        font.setPixelSize(std::max(1, qRound(16 * cell_scale * viewport.scale())));
+        const qreal pixelScale = cell_scale * viewport.scale();
+        font.setPixelSize(std::max(1, qRound(16 * pixelScale)));
+        font.setLetterSpacing(QFont::AbsoluteSpacing, pixelScale);
         painter.setFont(font);
         painter.setPen(Qt::white);
-        const int title_height = painter.fontMetrics().height();
-        QRect title_rect(0, image.height() - title_height, image.width(), title_height);
-        if (!show_icon && image.width() > 2 * title_height && !window->icon().isNull()) {
-            window->icon().paint(&painter, QRect(0, title_rect.top(), title_height, title_height));
-            title_rect.setLeft(title_height + qRound(4 * cell_scale * viewport.scale()));
-        }
+        const int title_height = std::max(1, qRound(16 * pixelScale));
+        const QRect title_rect(0, image.height() - title_height, image.width(), title_height);
         painter.drawText(title_rect, Qt::AlignCenter,
                          painter.fontMetrics().elidedText(window->caption(), Qt::ElideRight, title_rect.width()));
-        if (show_icon && title_rect.top() > 0) {
-            QIcon icon = window->icon();
-            if (icon.isNull()) {
-                icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
-            }
-            const int side = std::min({image.width(), title_rect.top(),
-                                       qRound(48 * cell_scale * viewport.scale())});
-            QRect icon_rect(0, 0, side, side);
-            icon_rect.moveCenter(QRect(0, 0, image.width(), title_rect.top()).center());
-            icon.paint(&painter, icon_rect);
-        }
     }
 
     auto texture = GLTexture::upload(image);
@@ -305,8 +319,8 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     }
 
     filter.prepare();
-    const auto [solid_shader, label_shader] = gridShaders();
-    if (!solid_shader) {
+    const auto [rounded, outline, label_shader] = gridShaders();
+    if (!rounded || !outline) {
         return false;
     }
 
@@ -332,7 +346,9 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     glEnable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    fillRect(render_target, viewport, solid_shader, clip, panel, QColor(34, 34, 34, 217));
+    roundedRect(render_target, viewport, rounded, clip, panel, QColor(34, 34, 34, 217));
+    const int stroke = std::max(1, qRound(2 * scale * viewport.scale()));
+    const qreal margin = stroke / viewport.scale();
 
     for (qsizetype index = 0; index < windows.size(); ++index) {
         auto *window = windows.at(index);
@@ -340,7 +356,8 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
             continue;
         }
         const RectF cell = geometry.cell(index);
-        const Region cell_damage = damage & viewport.mapToDeviceCoordinatesAligned(cell);
+        const auto bounds = cell.adjusted(-margin, -margin, margin, margin);
+        const Region cell_damage = damage & viewport.mapToDeviceCoordinatesAligned(bounds);
         const Region cell_clip = framebufferClip(render_target, viewport, cell_damage);
         if (cell_clip.isEmpty()) {
             continue;
@@ -350,20 +367,18 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         if (window == selected || index == hovered) {
-            fillRect(render_target, viewport, solid_shader, cell_clip, cell,
-                     window == selected ? QColor(61, 174, 233) : QColor(45, 98, 130));
+            const bool active = window == selected;
+            roundedRect(render_target, viewport, rounded, cell_clip, cell, QColor(45, 142, 201, active ? 128 : 64));
+            roundedRect(render_target, viewport, outline, cell_clip, cell, QColor(61, 174, 233, active ? 255 : 128), stroke);
         }
-        const RectF interior = cell.adjusted(3 * scale, 3 * scale, -3 * scale, -3 * scale);
-        fillRect(render_target, viewport, solid_shader, cell_clip, interior, QColor(46, 46, 46));
-
         const RectF frame = window->frameGeometry();
         const auto *item = window->windowItem();
         const auto *surface = item ? item->surfaceItem() : nullptr;
         const bool live = !window->isDeleted() && !frame.isEmpty() && surface && surface->buffer();
-        const RectF content = interior;
-        const qreal title_space = TITLE_SPACE * scale;
+        const auto inset = BORDER * scale;
+        const RectF content = cell.adjusted(inset, inset, -inset, -inset);
+        const RectF preview = content.adjusted(0, 0, 0, -TITLE_SPACE * scale);
         if (live) {
-            const RectF preview = content.adjusted(0, 0, 0, -title_space);
             WindowPaintData data;
             Rect destination;
             Effect::setPositionTransformations(data, destination, window, preview.rounded(), Qt::KeepAspectRatio);
@@ -372,15 +387,14 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
                 && !paintPreview(filter, window, surface, render_target, viewport, destination, preview_damage, data)) {
                 return false;
             }
+        } else {
+            roundedRect(render_target, viewport, rounded, cell_clip, preview, QColor(24, 24, 24, 230));
         }
         if (label_shader) {
-            const RectF label = live ? content.adjusted(0, content.height() - title_space, 0, 0) : content;
-            const Region label_clip = framebufferClip(render_target, viewport,
-                                                       cell_damage & viewport.mapToDeviceCoordinatesAligned(label));
             glEnable(GL_SCISSOR_TEST);
             glEnable(GL_BLEND);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            paintLabel(render_target, viewport, label_shader, label_clip, label, window, !live, scale);
+            paintLabel(render_target, viewport, label_shader, cell_clip, content, window, live, scale);
         }
     }
     return true;

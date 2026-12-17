@@ -340,7 +340,15 @@ and interaction tests remain open; test-suite timings are not switch latency.
   the scale inside the isolated session; `kwin_wayland --scale` alone only
   changed the virtual framebuffer dimensions on this version.
 
-![Virtual KWin test: native dialog A selected between dialog B and XWayland client C](src/kwin/tests/virtual-grid.png)
+The grid uses the X11 layout's 16 px outer padding and 12 px gaps. A single
+translucent rounded panel shows through between previews. The selected cell
+gets a blue fill and outline; hover uses the same colors at lower opacity.
+Icons are centered over the bottom edge of each preview slot, at 25% of the
+slot height with a 5% overhang. Titles use the full width below the icon.
+The panel and highlights use KWin's native rounded-corner and border shaders.
+Multi-row layouts were visually checked at 100% and 125% scale.
+
+![Virtual KWin test: native dialog B selected between dialog A and XWayland client C](src/kwin/tests/virtual-grid.png)
 
 ### Keyboard shortcuts
 
