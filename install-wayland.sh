@@ -90,7 +90,11 @@ need kwin_wayland
 need qdbus6
 need ldd
 required=$(sed -nE 's/^find_package\(KWin ([0-9.]+) EXACT .*/\1/p' "$root/src/kwin/CMakeLists.txt")
-installed=$(kwin_wayland --version | awk '{print $NF}')
+# Even --version tries to set real-time priority. Suppress only that probe's
+# permission warning, preserving other diagnostics and KWin's exit status.
+installed=$(kwin_wayland --version 2> >(
+    sed '/^Failed to gain real time thread priority .*CAP_SYS_NICE.*error: Operation not permitted$/d' >&2
+) | awk '{print $NF}')
 running=$(qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation |
     sed -n 's/^KWin version: //p') || die "Cannot contact the running KWin session."
 [[ -n $required && $installed == "$required" && $running == "$required" ]] ||
