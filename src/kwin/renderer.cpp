@@ -17,6 +17,7 @@
 #include <scene/windowitem.h>
 
 #include <QFile>
+#include <QFontInfo>
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QPainter>
@@ -29,7 +30,6 @@ namespace KWin
 {
 namespace
 {
-constexpr qreal TITLE_SPACE = 24;
 constexpr qreal BORDER = 3;
 // Match the X11 renderer's raylib roundness and bottom-centered icon overlay.
 constexpr qreal ROUNDNESS = 0.08;
@@ -111,10 +111,8 @@ void paintImage(const RenderTarget &target, const RenderViewport &viewport, GLSh
 
 void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
                  const Region &clip, const RectF &rect, EffectWindow *window, bool live,
-                 qreal cell_scale)
+                 qreal previewHeight, const QFont &font)
 {
-    const qreal titleSpace = TITLE_SPACE * cell_scale;
-    const qreal previewHeight = rect.height() - titleSpace;
     const qreal iconSize = std::min(rect.width(), previewHeight * (live ? ICON_HEIGHT_RATIO : 0.55));
     const qreal iconTop = live ? previewHeight - iconSize + previewHeight * ICON_BOTTOM_OVERHANG
                                : (previewHeight - iconSize) / 2;
@@ -139,13 +137,9 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
         const int side = std::min(image.width(), qRound(iconSize * viewport.scale()));
         icon.paint(&painter, QRect((image.width() - side) / 2, 0, side, side));
 
-        QFont font = painter.font();
-        const qreal pixelScale = cell_scale * viewport.scale();
-        font.setPixelSize(std::max(1, qRound(16 * pixelScale)));
-        font.setLetterSpacing(QFont::AbsoluteSpacing, pixelScale);
         painter.setFont(font);
         painter.setPen(Qt::white);
-        const int title_height = std::max(1, qRound(16 * pixelScale));
+        const int title_height = painter.fontMetrics().height();
         const QRect title_rect(0, image.height() - title_height, image.width(), title_height);
         painter.drawText(title_rect, Qt::AlignCenter,
                          painter.fontMetrics().elidedText(window->caption(), Qt::ElideRight, title_rect.width()));
@@ -225,7 +219,7 @@ bool paintPreview(ThumbnailFilter &filter, EffectWindow *window, const SurfaceIt
 }
 }
 
-void GridGeometry::update(const QList<EffectWindow *> &windows, const Rect &output)
+void GridGeometry::update(const QList<EffectWindow *> &windows, const Rect &output, const QFont &font)
 {
     items.resize(windows.size());
     for (qsizetype i = 0; i < items.size(); ++i) {
@@ -238,7 +232,10 @@ void GridGeometry::update(const QList<EffectWindow *> &windows, const Rect &outp
         panel = {};
         return;
     }
-    fasttab_layout(items.data(), items.size(), &grid);
+    // Resolve points in logical pixels before applying the output scale at paint time.
+    titleFont = font;
+    titleFont.setPixelSize(QFontInfo(font).pixelSize());
+    fasttab_layout(items.data(), items.size(), QFontMetrics(titleFont).height(), &grid);
     scale = std::min({1.0, output.width() * 0.94 / grid.total_width,
                       output.height() * 0.94 / grid.total_height});
     panel = RectF(QPointF(), QSizeF(grid.total_width * scale, grid.total_height * scale));
@@ -249,7 +246,7 @@ RectF GridGeometry::cell(qsizetype index) const
 {
     const auto &item = items.at(index);
     return RectF(panel.x() + (item.x - BORDER) * scale, panel.y() + (item.y - BORDER) * scale,
-                 (item.display_width + 2 * BORDER) * scale, (grid.item_height + TITLE_SPACE + 2 * BORDER) * scale);
+                 (item.display_width + 2 * BORDER) * scale, (grid.item_height + grid.title_height + 2 * BORDER) * scale);
 }
 
 qsizetype GridGeometry::hitTest(const QPointF &position) const
@@ -360,6 +357,10 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     }
     const int stroke = std::max(1, qRound(2 * scale * viewport.scale()));
     const qreal margin = stroke / viewport.scale();
+    QFont font = geometry.titleFont;
+    const qreal pixelScale = scale * viewport.scale();
+    font.setPixelSize(std::max(1, qRound(font.pixelSize() * pixelScale)));
+    font.setLetterSpacing(QFont::AbsoluteSpacing, pixelScale);
 
     for (qsizetype index = 0; index < windows.size(); ++index) {
         auto *window = windows.at(index);
@@ -388,7 +389,7 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         const bool live = !window->isDeleted() && !frame.isEmpty() && surface && surface->buffer();
         const auto inset = BORDER * scale;
         const RectF content = cell.adjusted(inset, inset, -inset, -inset);
-        const RectF preview = content.adjusted(0, 0, 0, -TITLE_SPACE * scale);
+        const RectF preview = content.adjusted(0, 0, 0, -scale * geometry.grid.title_height);
         if (live) {
             WindowPaintData data;
             Rect destination;
@@ -405,7 +406,7 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
             glEnable(GL_SCISSOR_TEST);
             glEnable(GL_BLEND);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            paintLabel(render_target, viewport, label_shader, cell_clip, content, window, live, scale);
+            paintLabel(render_target, viewport, label_shader, cell_clip, content, window, live, preview.height(), font);
         }
     }
     if (label_shader && !cursor_clip.isEmpty()) {

@@ -5,6 +5,7 @@
 #include "core.h"
 
 #include <core/rect.h>
+#include <QFont>
 #include <QList>
 #include <QImage>
 #include <memory>
@@ -40,10 +41,11 @@ struct CursorOverlay {
 struct GridGeometry {
     QList<FastTabItem> items;
     FastTabGrid grid{};
+    QFont titleFont;
     RectF panel;
     qreal scale = 1;
 
-    void update(const QList<EffectWindow *> &windows, const Rect &output);
+    void update(const QList<EffectWindow *> &windows, const Rect &output, const QFont &font);
     RectF cell(qsizetype index) const;
     qsizetype hitTest(const QPointF &position) const;
 };

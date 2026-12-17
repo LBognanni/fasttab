@@ -13,6 +13,7 @@
 #include <input_event.h>
 #include <linux/input-event-codes.h>
 
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLoggingCategory>
 #include <QUuid>
@@ -28,6 +29,14 @@ Q_LOGGING_CATEGORY(paintLog, "fasttab.paint", QtWarningMsg)
 
 FastTabEffect::FastTabEffect()
 {
+    // KWin's internal Qt platform may use a different font from Plasma apps.
+    m_fontConfig = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+    connect(m_fontConfig.data(), &KConfigWatcher::configChanged, this,
+            [this](const KConfigGroup &group, const QByteArrayList &keys) {
+        if (m_tabBoxReferenced && group.name() == QLatin1String("General") && keys.contains("font")) {
+            updateLayout();
+        }
+    });
     connect(effects, &EffectsHandler::tabBoxAdded, this, &FastTabEffect::tabBoxAdded);
     connect(effects, &EffectsHandler::tabBoxUpdated, this, &FastTabEffect::updateTabBox);
     connect(effects, &EffectsHandler::tabBoxKeyEvent, this, &FastTabEffect::handleKey);
@@ -321,7 +330,8 @@ void FastTabEffect::updateScreen()
 
 void FastTabEffect::updateLayout()
 {
-    m_geometry.update(m_windows, m_screenGeometry);
+    const auto general = m_fontConfig->config()->group(QStringLiteral("General"));
+    m_geometry.update(m_windows, m_screenGeometry, general.readEntry("font", QGuiApplication::font()));
     setHover(-1);
     updateCursor();
     repaintOverlay();

@@ -101,7 +101,7 @@ pub fn calculateGridLayout(items: []DisplayWindow, target_height: u32) GridLayou
 }
 
 pub fn calculateBestLayout(items: []DisplayWindow) GridLayout {
-    return layout_module.calculateBestLayout(items);
+    return layout_module.calculateBestLayout(items, layout_module.TITLE_HEIGHT);
 }
 
 pub fn calculateRowWidth(items: []DisplayWindow, start_idx: u32, count: u32) u32 {

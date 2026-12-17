@@ -5,6 +5,7 @@
 #include "renderer.h"
 #include <core/rect.h>
 #include <effect/effect.h>
+#include <KConfigWatcher>
 
 #include <QElapsedTimer>
 #include <QList>
@@ -49,6 +50,7 @@ private:
     bool m_tabBoxReferenced = false;
     QElapsedTimer m_firstPaintTimer;
     GridGeometry m_geometry;
+    KConfigWatcher::Ptr m_fontConfig;
     CursorOverlay m_cursor;
     ThumbnailFilter m_filter;
     qsizetype m_hovered = -1;

@@ -23,6 +23,7 @@ pub const GridLayout = extern struct {
     item_height: u32,
     total_width: u32,
     total_height: u32,
+    title_height: u32 = TITLE_HEIGHT,
 };
 
 /// Calculate display dimensions for a thumbnail, preserving aspect ratio
@@ -53,11 +54,16 @@ pub fn calculateThumbnailSize(thumb_width: u32, thumb_height: u32, max_width: u3
 
 /// Items provide source_width, source_height, display_width, and display_height.
 pub fn calculateGridLayout(items: anytype, target_height: u32) GridLayout {
+    return gridWithTitle(items, target_height, TITLE_HEIGHT);
+}
+
+fn gridWithTitle(items: anytype, target_height: u32, title_height: u32) GridLayout {
     if (items.len == 0) {
         return .{
             .columns = 0,
             .rows = 0,
             .item_height = target_height,
+            .title_height = title_height,
             .total_width = PADDING * 2,
             .total_height = PADDING * 2,
         };
@@ -74,7 +80,7 @@ pub fn calculateGridLayout(items: anytype, target_height: u32) GridLayout {
     const available_width = MAX_GRID_WIDTH - PADDING * 2;
     const average_width: u32 = @intCast(total_item_width / items.len);
     var columns: u32 = @intCast(@min(items.len, (available_width + SPACING) / (average_width + SPACING)));
-    const row_stride = target_height +| TITLE_HEIGHT +| SPACING;
+    const row_stride = target_height +| title_height +| SPACING;
 
     // Keep as many columns as fit, even if the height requires shrinking the
     // thumbnails or the backend scaling the entire grid. Check actual widths:
@@ -98,18 +104,19 @@ pub fn calculateGridLayout(items: anytype, target_height: u32) GridLayout {
             .columns = columns,
             .rows = rows,
             .item_height = target_height,
+            .title_height = title_height,
             .total_width = PADDING * 2 + max_row_width,
-            .total_height = PADDING * 2 +| target_height +| TITLE_HEIGHT +| ((rows - 1) *| row_stride),
+            .total_height = PADDING * 2 +| target_height +| title_height +| ((rows - 1) *| row_stride),
         };
     }
 }
 
-pub fn calculateBestLayout(items: anytype) GridLayout {
+pub fn calculateBestLayout(items: anytype, title_height: u32) GridLayout {
     var height = THUMBNAIL_HEIGHT;
-    var grid = calculateGridLayout(items, height);
+    var grid = gridWithTitle(items, height, title_height);
     while (grid.total_height > MAX_GRID_HEIGHT and height > MIN_THUMBNAIL_HEIGHT) {
         height -= 10;
-        grid = calculateGridLayout(items, height);
+        grid = gridWithTitle(items, height, title_height);
     }
     return grid;
 }
@@ -152,7 +159,7 @@ fn ItemPositions(comptime Items: type) type {
                 const width = calculateRowWidth(self.items, self.index, count);
                 self.row_end = self.index + count;
                 self.x = (self.grid.total_width -| width) / 2;
-                const stride = self.grid.item_height +| TITLE_HEIGHT +| SPACING;
+                const stride = self.grid.item_height +| self.grid.title_height +| SPACING;
                 self.y = PADDING +| (@as(u32, @intCast(row)) *| stride);
             }
 

@@ -36,7 +36,7 @@ qt_add_resources(fasttab "fasttab_shaders"
     FILES "../shaders/downsample.fs"
 )
 add_dependencies(fasttab fasttab_core)
-target_link_libraries(fasttab PRIVATE KWin::kwin "${core}" ${CMAKE_DL_LIBS})
+target_link_libraries(fasttab PRIVATE KWin::kwin KF6::ConfigGui "${core}" ${CMAKE_DL_LIBS})
 target_link_options(fasttab PRIVATE "LINKER:--exclude-libs,libfasttab_core.a" "LINKER:-z,defs")
 set_target_properties(fasttab PROPERTIES
     PREFIX ""

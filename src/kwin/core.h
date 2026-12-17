@@ -13,15 +13,15 @@ struct FastTabItem {
 };
 
 struct FastTabGrid {
-    uint32_t columns, rows, item_height, total_width, total_height;
+    uint32_t columns, rows, item_height, total_width, total_height, title_height;
 };
 
 /* The caller owns a writable array of count items and the output grid.
  * Items may be null when count is zero. Source dimensions are preserved.
- * x and y are slot origins relative to the grid, whose height includes 24 px
- * of title space per row. Short previews may be centered within item_height.
+ * x and y are slot origins relative to the grid. title_height includes
+ * the measured line height in logical pixels plus the gap below the preview.
  */
-void fasttab_layout(struct FastTabItem *items, size_t count, struct FastTabGrid *grid);
+void fasttab_layout(struct FastTabItem *items, size_t count, uint32_t line_height, struct FastTabGrid *grid);
 
 /* Directions: 0 left, 1 right, 2 up, 3 down. Unknown directions leave the
  * selection in place. Stale selections are clamped; empty lists return 0.

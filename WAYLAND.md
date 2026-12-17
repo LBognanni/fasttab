@@ -405,6 +405,9 @@ translucent rounded panel shows through between previews. The selected cell
 gets a blue fill and outline; hover uses the same colors at lower opacity.
 Icons are centered over the bottom edge of each preview slot, at 25% of the
 slot height with a 5% overhang. Titles use the full width below the icon.
+They follow **System Settings → Fonts → General**, falling back to Qt's
+application font. The grid reserves the measured line height and an 8 px
+gap per row, then scales the panel and text together to fit the output.
 The panel and highlights use KWin's native rounded-corner and border shaders.
 Multi-row layouts were visually checked at 100% and 125% scale.
 

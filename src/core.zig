@@ -13,9 +13,9 @@ pub const FastTabItem = extern struct {
 
 pub const FastTabGrid = layout.GridLayout;
 
-export fn fasttab_layout(items: ?[*]FastTabItem, count: usize, grid: *FastTabGrid) void {
+export fn fasttab_layout(items: ?[*]FastTabItem, count: usize, line_height: u32, grid: *FastTabGrid) void {
     const windows: []FastTabItem = if (items) |ptr| ptr[0..count] else &.{};
-    grid.* = layout.calculateBestLayout(windows);
+    grid.* = layout.calculateBestLayout(windows, line_height +| layout.TITLE_SPACING);
 
     var positions = layout.itemPositions(windows, grid.*);
     while (positions.next()) |position| {
@@ -49,7 +49,7 @@ fn testItem(width: u32, height: u32) FastTabItem {
 
 test "empty layout accepts a null item buffer" {
     var grid: FastTabGrid = undefined;
-    fasttab_layout(null, 0, &grid);
+    fasttab_layout(null, 0, 16, &grid);
     try std.testing.expectEqualDeep(FastTabGrid{
         .columns = 0,
         .rows = 0,
@@ -63,7 +63,7 @@ test "layout uses actual thumbnail widths and centers a partial row" {
     var items = ([_]FastTabItem{testItem(1600, 100)} ** 5) ++
         [_]FastTabItem{ testItem(100, 200), testItem(100, 100) };
     var grid: FastTabGrid = undefined;
-    fasttab_layout(&items, items.len, &grid);
+    fasttab_layout(&items, items.len, 16, &grid);
 
     try std.testing.expectEqualDeep(FastTabGrid{
         .columns = 5,
@@ -90,14 +90,15 @@ test "layout uses actual thumbnail widths and centers a partial row" {
 test "tall grids retain their columns and include every item" {
     var items = [_]FastTabItem{testItem(1600, 100)} ** 200;
     var grid: FastTabGrid = undefined;
-    fasttab_layout(&items, items.len, &grid);
+    fasttab_layout(&items, items.len, 32, &grid);
 
     try std.testing.expectEqual(@as(u32, 60), grid.item_height);
     try std.testing.expectEqual(@as(u32, 5), grid.columns);
     try std.testing.expectEqual(@as(u32, 40), grid.rows);
     const last = items[items.len - 1];
     try std.testing.expectEqual(grid.total_width - layout.PADDING, last.x + last.display_width);
-    try std.testing.expectEqual(grid.total_height - layout.PADDING, last.y + grid.item_height + layout.TITLE_HEIGHT);
+    try std.testing.expectEqual(@as(u32, 32 + layout.TITLE_SPACING), grid.title_height);
+    try std.testing.expectEqual(grid.total_height - layout.PADDING, last.y + grid.item_height + grid.title_height);
 }
 
 test "navigation wraps horizontally and clamps at incomplete rows" {
