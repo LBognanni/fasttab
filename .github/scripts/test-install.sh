@@ -28,13 +28,26 @@ cmp "$HOME/.local/bin/fasttab" "$RELEASE_DIR/fasttab"
 sh -s -- --uninstall <install.sh
 test ! -e "$HOME/.local/bin/fasttab"
 
-# Stop at the real KWin version gate, before any desktop or system changes.
-printf '#!/bin/sh\necho "kwin 0.0.0"\n' >"$sandbox/kwin_wayland"
-printf '#!/bin/sh\necho "KWin version: 0.0.0"\n' >"$sandbox/qdbus6"
+# Simulate each compositor and stop at dependency inspection before activation.
+cat >"$sandbox/kwin_wayland" <<'EOF'
+#!/bin/sh
+echo "kwin $TEST_KWIN"
+EOF
+cat >"$sandbox/qdbus6" <<'EOF'
+#!/bin/sh
+echo "KWin version: $TEST_KWIN"
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$sandbox/ldd"
 printf '#!/bin/sh\necho "%s"\n' "$sandbox" >"$sandbox/qtpaths6"
 mkdir "$sandbox/kwin"
 touch "$sandbox/kwriteconfig6" "$sandbox/sudo"
-chmod +x "$sandbox/kwin_wayland" "$sandbox/qdbus6" "$sandbox/qtpaths6" \
+chmod +x "$sandbox/kwin_wayland" "$sandbox/qdbus6" "$sandbox/qtpaths6" "$sandbox/ldd" \
     "$sandbox/kwriteconfig6" "$sandbox/sudo"
-if XDG_SESSION_TYPE=wayland sh install.sh 2>"$sandbox/error"; then exit 1; fi
-grep 'Requires KWin .* (installed: 0.0.0, running: 0.0.0)' "$sandbox/error"
+export XDG_SESSION_TYPE=wayland
+for bundle in "$RELEASE_DIR"/fasttab-kwin-*.tar.gz; do
+    version=${bundle##*/fasttab-kwin-}
+    if TEST_KWIN=${version%-linux-x86_64.tar.gz} sh install.sh 2>"$sandbox/error"; then exit 1; fi
+    grep 'Cannot inspect the plugin' "$sandbox/error"
+done
+if TEST_KWIN=0.0.0 sh install.sh 2>"$sandbox/error"; then exit 1; fi
+grep 'No build for KWin 0.0.0' "$sandbox/error"

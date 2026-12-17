@@ -13,6 +13,29 @@ download() {
         die "Could not download $1 from the latest GitHub release."
 }
 
+kwin_asset() {
+    # SHA256SUMS doubles as the list of ABIs actually published in this release.
+    bundles=$(awk '$2 ~ /^fasttab-kwin-[0-9]+\.[0-9]+\.[0-9]+-linux-x86_64\.tar\.gz$/ {print $2}' SHA256SUMS)
+    if [ -z "$bundles" ]; then
+        # v0.0.11 predates versioned bundles. Its installer checks the ABI.
+        echo fasttab-kwin-linux-x86_64.tar.gz
+    elif [ "$mode" = --uninstall ]; then
+        # Removal doesn't load the plugin and must work after a KWin upgrade.
+        printf '%s\n' "$bundles" | head -n1
+    else
+        command -v qdbus6 >/dev/null || die "KDE Wayland requires qdbus6."
+        version=$(qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation |
+            sed -n 's/^KWin version: //p')
+        [ -n "$version" ] || die "Cannot determine the running KWin version."
+        file="fasttab-kwin-$version-linux-x86_64.tar.gz"
+        if ! printf '%s\n' "$bundles" | grep -Fxq "$file"; then
+            available=$(printf '%s\n' "$bundles" | cut -d- -f3 | paste -sd ' ' -)
+            die "No build for KWin $version. Available versions: $available."
+        fi
+        echo "$file"
+    fi
+}
+
 main() {
     case "${1:-}" in
         '') mode=--install-only ;;
@@ -25,7 +48,7 @@ main() {
     [ "$(uname -sm)" = 'Linux x86_64' ] || die "Prebuilt releases require Linux x86-64."
 
     case "${XDG_SESSION_TYPE:-}" in
-        wayland) asset=fasttab-kwin-linux-x86_64.tar.gz ;;
+        wayland) asset=kwin ;;
         x11)
             asset=fasttab
             bin="$HOME/.local/bin"
@@ -42,8 +65,11 @@ main() {
     trap 'rm -rf -- "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
     cd "$tmp"
-    echo "Downloading $asset..."
     download SHA256SUMS
+    if [ "$asset" = kwin ]; then
+        asset=$(kwin_asset)
+    fi
+    echo "Downloading $asset..."
     download "$asset"
     expected=$(awk -v file="$asset" '$2 == file {print $1}' SHA256SUMS)
     actual=$(sha256sum "$asset")

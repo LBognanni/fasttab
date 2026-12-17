@@ -52,26 +52,37 @@ jobs:
       - name: Run Tests
         run: zig build test
 
-      - name: Build and package X11 and KWin releases
-        run: |
-          sh -n install.sh
-          zig build -Doptimize=ReleaseSafe
-          ./install-wayland.sh --build-only
-          sh .github/scripts/package.sh
-
-      - name: Test release installer
-        run: sh .github/scripts/test-install.sh
+      - name: Build X11 release
+        run: zig build -Doptimize=ReleaseSafe
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
         with:
-          name: fasttab-linux-x86_64
+          name: fasttab-x11
+          path: zig-out/bin/fasttab
+          if-no-files-found: error
+
+  kwin:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kwin: ['6.8.3', '6.8.4']
+    env:
+      FASTTAB_KWIN_VERSION: ${{ matrix.kwin }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package native effect
+        run: |
+          ./install-wayland.sh --build-only
+          sh .github/scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fasttab-kwin-${{ matrix.kwin }}
           path: zig-out/release/
           if-no-files-found: error
 
   release:
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, kwin]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,15 +94,21 @@ jobs:
         with:
           python-version: '3.x'
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fasttab-*
+          merge-multiple: true
+          path: zig-out/release
+
+      - name: Checksum and test release assets
+        run: |
+          (cd zig-out/release && sha256sum fasttab fasttab-kwin-*.tar.gz > SHA256SUMS)
+          sh .github/scripts/test-install.sh
+
       - name: Check for changes
         id: check_changes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: python .github/scripts/should_release.py
-
-      - uses: actions/download-artifact@v4
-        if: steps.check_changes.outputs.should_release == 'true'
-        with:
-          name: fasttab-linux-x86_64
-          path: zig-out/release
 
       - name: Generate Changelog
         id: generate_log
@@ -121,5 +138,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             zig-out/release/fasttab
-            zig-out/release/fasttab-kwin-linux-x86_64.tar.gz
+            zig-out/release/fasttab-kwin-*.tar.gz
             zig-out/release/SHA256SUMS

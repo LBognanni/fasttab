@@ -5,6 +5,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")" && pwd)
 artifact="$root/zig-out/wayland/fasttab.so"
 mode=${1:---install}
+kwin_version=${FASTTAB_KWIN_VERSION:-6.8.4}
 
 die() { echo "FastTab: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "Missing command: $1"; }
@@ -14,7 +15,7 @@ case "$mode" in
         cat <<'EOF'
 Usage: ./install-wayland.sh [option]
   (no option)     Build, install or update, and enable FastTab and Super+Tab
-  --build-only    Build zig-out/wayland/fasttab.so without changing KDE
+  --build-only    Build zig-out/wayland/fasttab.so (FASTTAB_KWIN_VERSION, default 6.8.4)
   --install-only  Install a previously built plugin and configure Super+Tab
   --uninstall     Disable FastTab and remove the system plugin
 
@@ -30,19 +31,28 @@ esac
 build() {
     need docker
     docker info >/dev/null || die "Start Docker and check that your user can access it."
-    docker build --target kwin -t fasttab-kwin-dev "$root/.devcontainer"
+    local image="fasttab-kwin-dev:$kwin_version"
+    docker build --target kwin --build-arg KWIN_VERSION="$kwin_version" -t "$image" "$root/.devcontainer"
     mkdir -p "$(dirname "$artifact")"
     tmp=$(mktemp -d "$root/zig-out/wayland/build.XXXXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     # The build needs neither GPU access nor the host desktop/session sockets.
-    docker run --rm --network none -v "$root:/src:ro" -w /src fasttab-kwin-dev bash -ec '
-        cmake -S src/kwin -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release >&2
+    docker run --rm --network none -v "$root:/src:ro" -w /src -e KWIN_VERSION="$kwin_version" "$image" bash -ec '
+        cmake -S src/kwin -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFASTTAB_KWIN_VERSION="$KWIN_VERSION" >&2
         cmake --build /tmp/build --target fasttab >&2
         cat /tmp/build/plugins/kwin/effects/plugins/fasttab.so
     ' >"$tmp/fasttab.so"
     test -s "$tmp/fasttab.so" || die "Container produced no plugin."
+    [[ $(plugin_version "$tmp/fasttab.so") == "$kwin_version" ]] || die "Unexpected KWin plugin ABI."
     mv -fT "$tmp/fasttab.so" "$artifact"
     echo "Built $artifact"
+}
+
+plugin_version() {
+    # Read the same factory IID that KWin checks, even for a previously built file.
+    LC_ALL=C grep -aoE 'org\.kde\.kwin\.EffectPluginFactory[0-9]+\.[0-9]+\.[0-9]+' "$1" |
+        sed 's/^.*Factory//' | sort -u
 }
 
 if [[ $mode == --build-only ]]; then
@@ -113,7 +123,6 @@ fi
 need kwin_wayland
 need qdbus6
 need ldd
-required=$(sed -nE 's/^find_package\(KWin ([0-9.]+) EXACT .*/\1/p' "$root/src/kwin/CMakeLists.txt")
 # Even --version tries to set real-time priority. Suppress only that probe's
 # permission warning, preserving other diagnostics and KWin's exit status.
 installed=$(kwin_wayland --version 2> >(
@@ -121,13 +130,16 @@ installed=$(kwin_wayland --version 2> >(
 ) | awk '{print $NF}')
 running=$(qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation |
     sed -n 's/^KWin version: //p') || die "Cannot contact the running KWin session."
-[[ -n $required && $installed == "$required" && $running == "$required" ]] ||
-    die "Requires KWin $required (installed: $installed, running: ${running:-unknown})."
+[[ -n $installed && $running == "$installed" ]] ||
+    die "KWin version mismatch (installed: $installed, running: ${running:-unknown}). After an upgrade, sign out and back in before reinstalling."
 
 if [[ $mode == --install ]]; then
+    kwin_version=$installed
     build
 fi
 [[ -s $artifact ]] || die "Run ./install-wayland.sh --build-only first."
+required=$(plugin_version "$artifact") || die "Cannot read the plugin's KWin ABI."
+[[ $installed == "$required" ]] || die "Requires KWin $required (installed: $installed, running: $running)."
 dependencies=$(LC_ALL=C ldd -r "$artifact") || die "Cannot inspect the plugin's dependencies."
 if grep -Eq 'not found|undefined symbol' <<<"$dependencies"; then
     grep -E 'not found|undefined symbol' <<<"$dependencies" >&2

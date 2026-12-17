@@ -8,7 +8,8 @@ include(KDEInstallDirs6)
 
 # Native effects use KWin's private ABI. Build against the running release.
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Quick)
-find_package(KWin 6.8.4 EXACT CONFIG REQUIRED)
+set(FASTTAB_KWIN_VERSION "6.8.4" CACHE STRING "Exact KWin plugin ABI")
+find_package(KWin ${FASTTAB_KWIN_VERSION} EXACT CONFIG REQUIRED)
 find_program(ZIG zig REQUIRED)
 
 # The X11 executable imports these same Zig modules directly. No raylib or XCB

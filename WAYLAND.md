@@ -12,10 +12,10 @@ measure it before building a cache. See the [step-by-step migration plan](#step-
 
 ## Installation
 
-The supported target is KDE neon User on x86-64 with **KWin 6.8.4**.
+The release matrix targets KDE neon User on x86-64 with **KWin 6.8.3 and 6.8.4**.
 Use the [one-line installer](README.md#install-or-update) from a terminal
 in your KDE Wayland session for a prebuilt release. It verifies and unpacks
-`fasttab-kwin-linux-x86_64.tar.gz`, then runs the bundled `install-wayland.sh`
+`fasttab-kwin-<version>-linux-x86_64.tar.gz`, then runs the bundled `install-wayland.sh`
 with `--install-only` or `--uninstall`. Docker is only needed to build locally.
 
 To build from source, run `./install-wayland.sh` as your normal user with
@@ -23,8 +23,8 @@ access to Docker. For both installation methods the host needs
 `qdbus6`, `kwriteconfig6`, `ldd`, and `sudo`. No host compiler or GPU access
 inside the build container is required.
 
-The installer checks the installed and running KWin versions, builds the
-`kwin` dev container and Release plugin, verifies shared library dependencies,
+The installer checks the installed and running KWin versions and the plugin's
+embedded factory IID, verifies shared library dependencies,
 and installs `fasttab.so` under Qt 6's `kwin/effects/plugins` directory.
 Only the system file replacement requires `sudo`. The installer loads FastTab
 over D-Bus and persists `fasttabEnabled=true` in your `kwinrc` after KWin
@@ -33,7 +33,7 @@ confirms the effect is loaded. There is no separate daemon to start.
 | Command | Action |
 |---|---|
 | `./install-wayland.sh` | Build, install or update, and enable |
-| `./install-wayland.sh --build-only` | Write `zig-out/wayland/fasttab.so` without changing KDE |
+| `FASTTAB_KWIN_VERSION=6.8.3 ./install-wayland.sh --build-only` | Write `zig-out/wayland/fasttab.so` without changing KDE (default 6.8.4) |
 | `./install-wayland.sh --install-only` | Install and enable the previously built plugin without Docker |
 | `./install-wayland.sh --uninstall` | Unload, remove your enablement setting, and remove the system plugin |
 
@@ -55,6 +55,30 @@ instead of uninstalling the shared file. Uninstall also works from a TTY.
 Both install modes configure [Super+Tab](#keyboard-shortcuts) through KDE
 using `python3` and `busctl`. The [TabBox delay](#remove-intentional-display-latency-when-benchmarking)
 is unchanged.
+
+### Release matrix
+
+Each `jobs.kwin.strategy.matrix.kwin` entry in `.github/workflows/ci.yml`
+builds a separate Docker image with matching neon KWin packages. CMake
+requires that exact version. CI checks the embedded ABI, combines all bundles
+with the X11 binary, and tests installer selection before publishing. Add a
+patch version to the matrix only while its packages are available in neon's
+User archive. An unavailable build blocks publication of a partial release.
+
+The installer reads the running KWin version over D-Bus and selects only
+the matching entry in `SHA256SUMS`. It lists available versions if none
+matches. Uninstall works after an upgrade because it never loads the plugin.
+
+### After a system upgrade
+
+KWin checks the exact effect factory version when loading plugins. After
+upgrading KWin, sign back in if the running version differs from the installed
+one, then rerun the [installer](README.md#install-or-update). The installer
+does not run automatically. If the release lacks your new version, KDE's
+standard switcher remains available. An isolated KWin 6.8.4 session rejected
+an enabled 6.8.3 plugin and successfully opened and cancelled the stock
+Alt+Tab switcher. An upgrade that leaves KWin's version and dependencies
+compatible does not require reinstalling FastTab.
 
 ### Arch Linux plugin discovery
 

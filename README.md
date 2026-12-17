@@ -13,9 +13,11 @@ curl -fsSL https://raw.githubusercontent.com/LBognanni/fasttab/main/install.sh |
 The [installer](install.sh) detects your session and checks the download
 against the latest GitHub release's SHA-256 checksums. No compiler or Docker required.
 
-- **KDE Wayland (preview):** Requires KDE neon with **KWin 6.8.4**. The installer
+- **KDE Wayland (preview):** Builds target **KWin 6.8.3 and 6.8.4** on KDE neon.
+  The installer selects the exact running version, checks library compatibility,
   uses `sudo` for the system plugin, enables it for your account and configures
-  **Super+Tab**. Hold **Alt+Tab** to try it. See [Wayland setup](WAYLAND.md#installation).
+  **Super+Tab**. Hold **Alt+Tab** to try it. After a [KWin upgrade](WAYLAND.md#after-a-system-upgrade),
+  rerun the installer for the new version.
 - **X11:** Installs `~/.local/bin/fasttab`. Free the [switching shortcuts](#prerequisites),
   then start or restart the daemon with `~/.local/bin/fasttab daemon --replace &`.
 
@@ -27,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/LBognanni/fasttab/main/install.sh |
 
 ## Build from source on KDE Wayland
 
-On **KDE neon x86-64 with KWin 6.8.4**, run this from the repository root
+On KDE neon x86-64, run this from the repository root
 in your Wayland session with Docker running:
 
 ```sh

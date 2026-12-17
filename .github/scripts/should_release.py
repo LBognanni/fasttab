@@ -27,7 +27,8 @@ def check_release_changes():
     for file_path in diff_output.splitlines():
         if (file_path.startswith(("src/", "include/")) or file_path.endswith(".zig")
                 or file_path in {"install.sh", "install-wayland.sh", "setup.sh",
-                                 ".devcontainer/Dockerfile", ".github/scripts/package.sh"}):
+                                 ".devcontainer/Dockerfile", ".github/scripts/package.sh",
+                                 ".github/workflows/ci.yml"}):
             print(f"Found release change: {file_path}")
             return True
             

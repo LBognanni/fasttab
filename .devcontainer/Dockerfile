@@ -2,6 +2,7 @@ ARG UBUNTU_VERSION=25.10
 
 # KWin effects must match the compositor ABI. KDE neon User uses Ubuntu Noble.
 FROM ubuntu:24.04 AS kwin
+ARG KWIN_VERSION=6.8.4
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && \
 	curl -fsSL https://archive.neon.kde.org/public.key -o /tmp/neon.key && \
@@ -9,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 	mv /tmp/neon.key /etc/apt/keyrings/neon.asc && \
 	echo "deb [signed-by=/etc/apt/keyrings/neon.asc] https://archive.neon.kde.org/user noble main" > /etc/apt/sources.list.d/neon.list && \
 	apt-get update && apt-get install -y --no-install-recommends \
-		build-essential cmake ninja-build git kwin-dev kwin-wayland \
+		build-essential cmake ninja-build git \
+		kwin-dev="4:${KWIN_VERSION}-*" kwin-wayland="4:${KWIN_VERSION}-*" \
+		kwin-common="4:${KWIN_VERSION}-*" kwin-data="4:${KWIN_VERSION}-*" \
 		dbus-daemon dbus-bin xwayland kdialog libgl1-mesa-dri && \
 	rm -rf /var/lib/apt/lists/*
 RUN install -d -m 1777 /tmp/.X11-unix
