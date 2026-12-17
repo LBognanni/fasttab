@@ -1,7 +1,12 @@
 #version 330
 
+#ifdef FASTTAB_KWIN
+in vec2 texcoord0;
+#define fragTexCoord texcoord0
+#else
 in vec2 fragTexCoord;
 in vec4 fragColor;
+#endif
 
 uniform sampler2D texture0;
 uniform vec2 sourceSize;  // Original texture dimensions
@@ -17,7 +22,15 @@ void main() {
     int samplesX = clamp(int(ceil(scale.x)), 2, 8);
     int samplesY = clamp(int(ceil(scale.y)), 2, 8);
 
+#ifdef FASTTAB_KWIN
+    // Only the top-left sourceSize pixels of the shared framebuffer are valid.
+    vec2 texelSize = 1.0 / vec2(textureSize(texture0, 0));
+    vec2 extent = (sourceSize - 0.5) * texelSize;
+    vec2 lower = vec2(0.5 * texelSize.x, 1.0 - extent.y);
+    vec2 upper = vec2(extent.x, 1.0 - 0.5 * texelSize.y);
+#else
     vec2 texelSize = 1.0 / sourceSize;
+#endif
     vec4 color = vec4(0.0);
     float totalSamples = float(samplesX * samplesY);
 
@@ -33,9 +46,22 @@ void main() {
                 (float(y) + 0.5) / float(samplesY) - 0.5
             ) * sampleArea;
 
-            color += texture(texture0, fragTexCoord + offset);
+            vec2 uv = fragTexCoord + offset;
+#ifdef FASTTAB_KWIN
+            uv = clamp(uv, lower, upper);
+#endif
+            color += texture(texture0, uv);
         }
     }
 
+#ifdef FASTTAB_KWIN
+    // KWin renders the intermediate window into premultiplied sRGB.
+    vec4 result = encodingToNits(color / totalSamples, sourceNamedTransferFunction,
+                                 sourceTransferFunctionParams.x, sourceTransferFunctionParams.y);
+    result.rgb = (colorimetryTransform * vec4(result.rgb, 1.0)).rgb;
+    result.rgb = doTonemapping(result.rgb);
+    finalColor = nitsToDestinationEncoding(result);
+#else
     finalColor = (color / totalSamples) * fragColor;
+#endif
 }

@@ -25,6 +25,11 @@ add_custom_target(fasttab_core DEPENDS "${core}")
 set(CMAKE_AUTOMOC ON)
 list(APPEND CMAKE_AUTOMOC_MACRO_NAMES KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED)
 add_library(fasttab MODULE fasttab.cpp fasttab.h renderer.cpp renderer.h metadata.json)
+qt_add_resources(fasttab "fasttab_shaders"
+    PREFIX "/fasttab"
+    BASE "../shaders"
+    FILES "../shaders/downsample.fs"
+)
 add_dependencies(fasttab fasttab_core)
 target_link_libraries(fasttab PRIVATE KWin::kwin "${core}")
 target_link_options(fasttab PRIVATE "LINKER:--exclude-libs,libfasttab_core.a" "LINKER:-z,defs")

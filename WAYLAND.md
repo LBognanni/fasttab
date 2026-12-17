@@ -106,6 +106,37 @@ other TabBox modes too; the plugin should not silently change it.
 
 ## Thumbnail rendering
 
+### Adaptive filter (implemented)
+
+The KWin effect and X11 daemon share [the same box filter](src/shaders/downsample.fs).
+It averages 2–8 samples per axis based on the ratio of source pixels to
+destination pixels. KWin supplies its own vertex shader and output color
+conversion. The effect prepares the filter at load time when a GL context is
+available.
+
+KWin 6.8.4's `drawWindow()` does not accept a custom fragment shader. For
+downscaling, FastTab draws the complete window into a single reusable
+2048×1536 RGBA8 GPU texture (12 MiB), then filters the occupied rectangle
+into the grid. Samples are clamped to that rectangle so the previous window
+cannot bleed into the edges. For very large windows, KWin first scales the
+intermediate to the texture bounds or eight times the preview dimensions,
+whichever is smaller. This adds a GPU pass, with no CPU readback of window
+pixels or per-window full-size allocation. Native-size previews, upscaling,
+and shader or framebuffer setup failures use KWin's direct path.
+
+**Visual check:** the same 968×633 XWayland test window rendered at 274×179
+on the virtual NVIDIA output. Left: direct KWin scaling. Right: FastTab
+filtering. The checkerboard and stripes show less moiré, and the corner
+markers confirm orientation and clipping.
+
+![KWin direct scaling on the left, adaptive sampling on the right](src/kwin/tests/downsampling.png)
+
+Set `FASTTAB_FILTER_TEST=1` on the `smoke-test.sh --integration` invocation
+below to enable the test pattern. The script requires a filtered draw in the
+KWin log; the image comparison was inspected separately.
+
+### Rendering strategies
+
 **First-frame rule:** never wait for all previews to be generated. A missing
 preview gets an icon and title. Measure preview completeness alongside latency
 so a fast but empty grid does not count as success.
@@ -115,8 +146,7 @@ so a fast but empty grid does not count as success.
    complex surfaces, clipping, scaling, and windows on other desktops. Check
    what content is available for minimized windows.
 2. **Persistent GPU cache.** Downsample available window content into bounded
-   GPU textures. Adapt `src/shaders/downsample.vs` and `downsample.fs` if the
-   renderer supports them. Track damage and coalesce updates rather than
+   GPU textures. Track damage and coalesce updates rather than
    recapturing on every change. This trades GPU memory and refresh work for a
    predictable grid draw.
 3. **Hybrid.** Show cached previews immediately, prioritize a live selected
@@ -204,7 +234,7 @@ These are acceptance targets, not measured results.
 | Navigation | Highlight updated on the next frame |
 | Intentional delay or opening animation | None |
 | CPU readbacks of window pixels | Zero |
-| Additional full-resolution window copies | Zero |
+| Persistent full-resolution copies per window | Zero; one bounded shared GPU intermediate |
 | Waiting for all thumbnails before opening | Never |
 | Steady-state navigation allocations in FastTab | Zero |
 | Hidden switcher | No continuous effect-driven repaints |
@@ -312,7 +342,7 @@ bash .devcontainer/kwin/run.sh bash -ec '
     cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DFASTTAB_BUILD_INTEGRATION_TESTS=ON
     cmake --build /tmp/fasttab-build
-    timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
+    FASTTAB_FILTER_TEST=1 timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
     OUTPUT_COUNT=2 DELAY_MS=0 timeout -k 2 25 bash src/kwin/smoke-test.sh /tmp/fasttab-build --integration
   '
 ```
@@ -408,7 +438,7 @@ build and tests pass, and the plugin meets the chosen rendering budget.
     bindings. Test left and right modifiers, reverse cycling, Shift tap, arrows,
     Enter, Escape, and release-to-commit. Investigate custom input handling only
     for gestures TabBox cannot deliver.
-16. [ ] Add mouse hover and click, preserving keyboard priority until the mouse
+16. [x] Add mouse hover and click, preserving keyboard priority until the mouse
     actually moves. Match FastTab's titles, icons, highlight, spacing, and
     thumbnail quality. Validate fractional scaling and pointer-output placement.
 17. [ ] Test rapid open/close cycles, no eligible windows, desktop changes,

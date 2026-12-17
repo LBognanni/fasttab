@@ -6,6 +6,7 @@
 
 #include <core/rect.h>
 #include <QList>
+#include <memory>
 
 namespace KWin
 {
@@ -15,7 +16,20 @@ class Region;
 class RenderTarget;
 class RenderViewport;
 
-void prepareFastTabShaders();
+class GLShader;
+class GLTexture;
+class GLFramebuffer;
+
+struct ThumbnailFilter {
+    ThumbnailFilter();
+    ~ThumbnailFilter();
+    void prepare();
+
+    bool initialized = false;
+    std::unique_ptr<GLShader> shader;
+    std::unique_ptr<GLTexture> texture;
+    std::unique_ptr<GLFramebuffer> framebuffer;
+};
 
 struct GridGeometry {
     QList<FastTabItem> items;
@@ -33,5 +47,6 @@ struct GridGeometry {
 [[nodiscard]] bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewport,
                                 const Region &device_region, LogicalOutput *screen,
                                 const QList<EffectWindow *> &windows, EffectWindow *selected,
-                                const GridGeometry &geometry, qsizetype hovered);
+                                const GridGeometry &geometry, qsizetype hovered,
+                                ThumbnailFilter &filter);
 }

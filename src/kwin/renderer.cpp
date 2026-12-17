@@ -8,6 +8,7 @@
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
 #include <opengl/eglcontext.h>
+#include <opengl/glframebuffer.h>
 #include <opengl/glshader.h>
 #include <opengl/glshadermanager.h>
 #include <opengl/gltexture.h>
@@ -15,7 +16,9 @@
 #include <scene/surfaceitem.h>
 #include <scene/windowitem.h>
 
+#include <QFile>
 #include <QIcon>
+#include <QLoggingCategory>
 #include <QPainter>
 #include <QScopeGuard>
 
@@ -28,6 +31,9 @@ namespace
 {
 constexpr qreal TITLE_SPACE = 24;
 constexpr qreal BORDER = 3;
+constexpr int WINDOW_FLAGS = Effect::PAINT_WINDOW_TRANSFORMED | Effect::PAINT_WINDOW_OPAQUE
+    | Effect::PAINT_WINDOW_TRANSLUCENT;
+Q_LOGGING_CATEGORY(filterLog, "fasttab.filter", QtWarningMsg)
 
 struct GridShaders {
     GLShader *solid;
@@ -127,6 +133,76 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
     texture->render(clip, pixels.size(), true);
     texture->unbind();
 }
+
+bool paintPreview(ThumbnailFilter &filter, EffectWindow *window, const SurfaceItem *surface,
+                  const RenderTarget &target, const RenderViewport &viewport,
+                  const Rect &destination, const Region &damage, WindowPaintData &data)
+{
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    const auto direct = [&] {
+        return effects->drawWindow(target, viewport, window, WINDOW_FLAGS, damage, data);
+    };
+    if (!filter.framebuffer || filter.framebuffer->context() != EglContext::currentContext()) {
+        return direct();
+    }
+
+    const Rect pixels = RectF(destination).scaled(viewport.scale()).rounded();
+    if (pixels.isEmpty()) {
+        return true;
+    }
+    const RectF frame = window->frameGeometry();
+    const auto buffer = surface->bufferTransform().map(surface->bufferSourceBox().size());
+    const auto logical = surface->destinationSize();
+    const qreal nativeScale = logical.isEmpty() || buffer.isEmpty()
+        ? 1.0 : std::max(buffer.width() / logical.width(), buffer.height() / logical.height());
+    const QSize capacity = filter.texture->size();
+    // Never render more detail than the 8x8 kernel can consume. Use one bounded
+    // target across the entire grid, including decorations and subsurfaces.
+    const qreal scale = std::min({nativeScale, std::min(capacity.width(), pixels.width() * 8) / frame.width(),
+                                  std::min(capacity.height(), pixels.height() * 8) / frame.height()});
+    const Rect source = frame.scaled(scale).rounded();
+    if (source.isEmpty() || source.width() <= pixels.width() || source.height() <= pixels.height()
+        || source.width() > capacity.width() || source.height() > capacity.height()) {
+        return direct();
+    }
+
+    const Rect used(QPoint(), source.size());
+    {
+        // KWin's public drawWindow API doesn't take a custom shader. Render the
+        // scene into the upper-left of the scratch texture, then filter that area.
+        GLFramebuffer::pushFramebuffer(filter.framebuffer.get());
+        const auto pop = qScopeGuard([] { GLFramebuffer::popFramebuffer(); });
+        RenderTarget scratch(filter.framebuffer.get());
+        const RectF bounds = RectF(source.topLeft(), capacity).scaled(1.0 / scale);
+        const RenderViewport offscreen(bounds, scale, scratch, QPoint());
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, capacity.height() - used.height(), used.width(), used.height());
+        constexpr GLfloat transparent[4] = {};
+        glClearBufferfv(GL_COLOR, 0, transparent);
+        glDisable(GL_SCISSOR_TEST);
+        WindowPaintData unscaled;
+        if (!effects->drawWindow(scratch, offscreen, window, WINDOW_FLAGS, used, unscaled)) {
+            return false;
+        }
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    auto matrix = viewport.projectionMatrix();
+    matrix.translate(pixels.x(), pixels.y());
+    ShaderBinder binder(filter.shader.get());
+    filter.shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, matrix);
+    filter.shader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
+    filter.shader->setUniform("texture0", 0);
+    filter.shader->setUniform("sourceSize", QVector2D(used.width(), used.height()));
+    filter.shader->setUniform("destSize", QVector2D(pixels.width(), pixels.height()));
+    filter.texture->bind();
+    filter.texture->render(used, framebufferClip(target, viewport, damage), pixels.size(), true);
+    filter.texture->unbind();
+    qCDebug(filterLog) << "Filtered preview" << used.size() << "to" << pixels.size();
+    return true;
+}
 }
 
 void GridGeometry::update(const QList<EffectWindow *> &windows, const Rect &output)
@@ -168,19 +244,49 @@ qsizetype GridGeometry::hitTest(const QPointF &position) const
     return -1;
 }
 
-void prepareFastTabShaders()
+ThumbnailFilter::ThumbnailFilter()
 {
-    // KWin compiles these variants on first lookup and owns them per GL context.
-    // Never retain raw shader pointers across a compositor reset.
-    if (EglContext::currentContext() && EglContext::currentContext() == effects->openglContext()) {
-        gridShaders();
-    }
+    prepare();
 }
+
+void ThumbnailFilter::prepare()
+{
+    // When loaded before GL setup, defer until the first compositor paint.
+    if (initialized || !EglContext::currentContext() || EglContext::currentContext() != effects->openglContext()) {
+        return;
+    }
+    initialized = true;
+    gridShaders();
+    QFile source(QStringLiteral(":/fasttab/downsample.fs"));
+    if (source.open(QIODevice::ReadOnly)) {
+        // KWin provides the GLSL version, ES precision, vertex shader and color helpers.
+        const QByteArray fragment = QByteArrayLiteral("#define FASTTAB_KWIN\n#include \"colormanagement.glsl\"\n")
+            + source.readAll();
+        shader = ShaderManager::instance()->generateCustomShader(ShaderTrait::MapTexture, {}, fragment);
+    }
+    if (shader) {
+        texture = GLTexture::allocate(GL_RGBA8, QSize(2048, 1536));
+    }
+    if (texture) {
+        texture->setContentTransform(OutputTransform::Normal);
+        texture->setFilter(GL_LINEAR);
+        texture->setWrapMode(GL_CLAMP_TO_EDGE);
+        framebuffer = std::make_unique<GLFramebuffer>(texture.get());
+        if (framebuffer->valid()) {
+            return;
+        }
+        framebuffer.reset();
+        texture.reset();
+    }
+    qCWarning(filterLog) << "Adaptive downsampling unavailable; using direct KWin previews";
+}
+
+ThumbnailFilter::~ThumbnailFilter() = default;
 
 bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewport,
                  const Region &device_region, LogicalOutput *screen,
                  const QList<EffectWindow *> &windows, EffectWindow *selected,
-                 const GridGeometry &geometry, qsizetype hovered)
+                  const GridGeometry &geometry, qsizetype hovered, ThumbnailFilter &filter)
 {
     if (!screen || windows.isEmpty() || device_region.isEmpty() || effects->isScreenLocked()) {
         return true;
@@ -198,6 +304,7 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
         return true;
     }
 
+    filter.prepare();
     const auto [solid_shader, label_shader] = gridShaders();
     if (!solid_shader) {
         return false;
@@ -261,16 +368,9 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
             Rect destination;
             Effect::setPositionTransformations(data, destination, window, preview.rounded(), Qt::KeepAspectRatio);
             const Region preview_damage = cell_damage & viewport.mapToDeviceCoordinatesAligned(destination);
-            if (!preview_damage.isEmpty()) {
-                // The scene renderer manages its own blending and scissor state.
-                glDisable(GL_BLEND);
-                glDisable(GL_SCISSOR_TEST);
-                if (!effects->drawWindow(render_target, viewport, window,
-                                         Effect::PAINT_WINDOW_TRANSFORMED | Effect::PAINT_WINDOW_OPAQUE
-                                             | Effect::PAINT_WINDOW_TRANSLUCENT,
-                                         preview_damage, data)) {
-                    return false;
-                }
+            if (!preview_damage.isEmpty()
+                && !paintPreview(filter, window, surface, render_target, viewport, destination, preview_damage, data)) {
+                return false;
             }
         }
         if (label_shader) {

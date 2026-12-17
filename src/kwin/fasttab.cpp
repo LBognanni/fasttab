@@ -25,7 +25,6 @@ Q_LOGGING_CATEGORY(paintLog, "fasttab.paint", QtWarningMsg)
 
 FastTabEffect::FastTabEffect()
 {
-    prepareFastTabShaders();
     connect(effects, &EffectsHandler::tabBoxAdded, this, &FastTabEffect::tabBoxAdded);
     connect(effects, &EffectsHandler::tabBoxUpdated, this, &FastTabEffect::updateTabBox);
     connect(effects, &EffectsHandler::tabBoxKeyEvent, this, &FastTabEffect::handleKey);
@@ -74,7 +73,7 @@ bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,
     }
     if (isActive() && screen == m_screen) {
         const bool painted = paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows,
-                                          m_selected, m_geometry, m_hovered);
+                                          m_selected, m_geometry, m_hovered, m_filter);
         if (painted && m_firstPaintTimer.isValid() && !deviceRegion.isEmpty()) {
             // CPU-side submission only. Never stall the GPU for a timestamp.
             const auto elapsed = m_firstPaintTimer.nsecsElapsed();

@@ -18,6 +18,9 @@ trap 'kill "$bus_pid"; rm -rf "$HOME"' EXIT
 if [[ ${2:-} == --integration ]]; then
     export FASTTAB_KWIN_INTEGRATION_TEST=1
     export QT_LOGGING_RULES='fasttab.paint.debug=true;fasttab.kwin.debug=true'
+    if [[ ${FASTTAB_FILTER_TEST:-} == 1 ]]; then
+        QT_LOGGING_RULES+=';fasttab.filter.debug=true'
+    fi
     printf '[TabBox]\nDelayTime=%s\n' "${DELAY_MS:-90}" >"$XDG_CONFIG_HOME/kwinrc"
     cat >"$XDG_CONFIG_HOME/kglobalshortcutsrc" <<'SHORTCUTS'
 [kwin]
@@ -77,6 +80,9 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     done
     grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
     grep 'Pointer test outputs:' "$HOME/kwin.log"
+    if [[ ${FASTTAB_FILTER_TEST:-} == 1 ]]; then
+        grep -m1 'fasttab.filter: Filtered preview' "$HOME/kwin.log"
+    fi
     grep 'First grid submitted' "$HOME/kwin.log"
     test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 6
     test "$(grep -c 'Claimed TabBox mode' "$HOME/kwin.log")" -eq \

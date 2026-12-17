@@ -47,6 +47,7 @@ private:
     bool m_tabBoxReferenced = false;
     QElapsedTimer m_firstPaintTimer;
     GridGeometry m_geometry;
+    ThumbnailFilter m_filter;
     qsizetype m_hovered = -1;
     uint32_t m_pendingShift = 0;
     QMetaObject::Connection m_keyState;
