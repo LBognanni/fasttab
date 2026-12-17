@@ -9,7 +9,7 @@ def run_git_command(args):
     except subprocess.CalledProcessError:
         return None
 
-def check_zig_changes():
+def check_release_changes():
     last_tag = run_git_command(["git", "describe", "--tags", "--abbrev=0"])
     
     if not last_tag:
@@ -24,16 +24,18 @@ def check_zig_changes():
         print("No file changes found.")
         return False
         
-    for file_path in diff_output.split('\n'):
-        if file_path.strip().endswith('.zig'):
-            print(f"Found changed zig file: {file_path}")
+    for file_path in diff_output.splitlines():
+        if (file_path.startswith(("src/", "include/")) or file_path.endswith(".zig")
+                or file_path in {"install.sh", "install-wayland.sh", "setup.sh",
+                                 ".devcontainer/Dockerfile", ".github/scripts/package.sh"}):
+            print(f"Found release change: {file_path}")
             return True
             
-    print("No .zig files changed.")
+    print("No release files changed.")
     return False
 
 if __name__ == "__main__":
-    should_release = check_zig_changes()
+    should_release = check_release_changes()
     print(f"Should release: {should_release}")
     
     if "GITHUB_OUTPUT" in os.environ:

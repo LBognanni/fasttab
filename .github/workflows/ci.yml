@@ -52,6 +52,23 @@ jobs:
       - name: Run Tests
         run: zig build test
 
+      - name: Build and package X11 and KWin releases
+        run: |
+          sh -n install.sh
+          zig build -Doptimize=ReleaseSafe
+          ./install-wayland.sh --build-only
+          sh .github/scripts/package.sh
+
+      - name: Test release installer
+        run: sh .github/scripts/test-install.sh
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: fasttab-linux-x86_64
+          path: zig-out/release/
+          if-no-files-found: error
+
   release:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -70,23 +87,11 @@ jobs:
         id: check_changes
         run: python .github/scripts/should_release.py
 
-      - name: Install system dependencies
+      - uses: actions/download-artifact@v4
         if: steps.check_changes.outputs.should_release == 'true'
-        run: sudo apt-get update && sudo apt-get install -y $APT_PACKAGES
-
-      - name: Setup Zig
-        if: steps.check_changes.outputs.should_release == 'true'
-        uses: mlugg/setup-zig@v2
         with:
-          version: 0.14.0
-
-      - name: Download dependencies
-        if: steps.check_changes.outputs.should_release == 'true'
-        run: chmod +x ./setup.sh && ./setup.sh
-
-      - name: Build Release
-        if: steps.check_changes.outputs.should_release == 'true'
-        run: zig build -Doptimize=ReleaseSafe
+          name: fasttab-linux-x86_64
+          path: zig-out/release
 
       - name: Generate Changelog
         id: generate_log
@@ -113,4 +118,8 @@ jobs:
           tag_name: ${{ steps.tag_version.outputs.new_tag }}
           name: Release ${{ steps.tag_version.outputs.new_tag }}
           body: ${{ steps.generate_log.outputs.changelog_content }}
-          files: zig-out/bin/fasttab
+          fail_on_unmatched_files: true
+          files: |
+            zig-out/release/fasttab
+            zig-out/release/fasttab-kwin-linux-x86_64.tar.gz
+            zig-out/release/SHA256SUMS
