@@ -66,8 +66,10 @@ baseline x86-64 instead of the build host's CPU. Packaging rejects EVEX
 instructions, including the scalar AVX-512 conversions in the affected build.
 
 Each `jobs.kwin.strategy.matrix.kwin` entry in `.github/workflows/ci.yml`
-builds a separate Docker image with matching neon KWin packages. CMake
-requires that exact version. CI checks the embedded ABI, combines all bundles
+builds directly on a separate Ubuntu 24.04 runner with the matching KDE neon
+development packages. `mlugg/setup-zig` supplies Zig 0.14.0. CMake and Ninja
+build only the effect; Docker is used locally for development and GPU tests.
+CMake requires the exact KWin version. CI checks the embedded ABI, combines all bundles
 with the X11 binary, and tests installer selection before publishing. Add a
 patch version to the matrix only while its packages are available in neon's
 User archive. An unavailable build blocks publication of a partial release.

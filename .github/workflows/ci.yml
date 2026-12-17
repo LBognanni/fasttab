@@ -62,7 +62,7 @@ jobs:
           if-no-files-found: error
 
   kwin:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +71,34 @@ jobs:
       FASTTAB_KWIN_VERSION: ${{ matrix.kwin }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.0
+
+      - name: Install KWin development packages
+        run: |
+          curl -fsSL --retry 3 https://archive.neon.kde.org/public.key -o neon.asc
+          echo "ee86878b3be00f5c99da50974ee7c5141a163d0e00fccb889398f1a33e112584  neon.asc" | sha256sum -c -
+          sudo install -m 0644 neon.asc /etc/apt/keyrings/neon.asc
+          echo "deb [signed-by=/etc/apt/keyrings/neon.asc] https://archive.neon.kde.org/user noble main" |
+            sudo tee /etc/apt/sources.list.d/neon.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build qt6-declarative-dev \
+            kwin-dev="4:${FASTTAB_KWIN_VERSION}-*" \
+            kwin-common="4:${FASTTAB_KWIN_VERSION}-*" \
+            kwin-data="4:${FASTTAB_KWIN_VERSION}-*"
+
       - name: Build and package native effect
         run: |
-          ./install-wayland.sh --build-only
+          cmake -S src/kwin -B build/kwin -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DFASTTAB_KWIN_VERSION="$FASTTAB_KWIN_VERSION"
+          cmake --build build/kwin --target fasttab
+          install -Dm755 build/kwin/plugins/kwin/effects/plugins/fasttab.so zig-out/wayland/fasttab.so
           sh .github/scripts/package.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: fasttab-kwin-${{ matrix.kwin }}
