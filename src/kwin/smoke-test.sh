@@ -68,9 +68,11 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     done
     grep 'FASTTAB INTEGRATION PASS' "$HOME/kwin.log"
     grep 'First grid submitted' "$HOME/kwin.log"
-    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 2
+    test "$(grep -c 'First grid submitted' "$HOME/kwin.log")" -eq 3
+    test "$(grep -c 'Claimed primary TabBox' "$HOME/kwin.log")" -eq \
+         "$(grep -c 'Released TabBox' "$HOME/kwin.log")"
     effect unloadEffect fasttab_test_driver >/dev/null
-    effect unloadEffect >/dev/null
+    effect isEffectLoaded | grep -q 'boolean false'
 fi
 if grep -q 'Failed to find a working output layer configuration' "$HOME/kwin.log"; then
     echo 'KWin loaded the effect but could not render the virtual output.' >&2

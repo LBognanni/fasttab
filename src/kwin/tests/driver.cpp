@@ -111,6 +111,12 @@ private:
         CheckingCommit,
         HoldingForCancel,
         CheckingCancel,
+        CheckingQuickSwitch,
+        HoldingForClose,
+        WaitingForRemoval,
+        CheckingRemoval,
+        HoldingStockSwitcher,
+        CheckingStockCancel,
     };
 
     void key(uint32_t code, KeyboardKeyState state)
@@ -303,8 +309,84 @@ private:
                 fail("Escape did not preserve the original keyboard focus");
                 return;
             }
+            startGesture(Step::CheckingQuickSwitch);
+            releaseAlt();
+            break;
+        case Step::CheckingQuickSwitch:
+            // With the default delay the switcher need never become visible.
+            if (!hasKeyboardFocus(m_original) || m_clock.elapsed() < 150) {
+                return;
+            }
+            if (m_activations != 2 || m_opened != m_closed || effects->isEffectActive(fastTabId)) {
+                fail("rapid Alt+Tab left a delayed switcher or committed twice");
+                return;
+            }
+            startGesture(Step::HoldingForClose);
+            break;
+        case Step::HoldingForClose:
+            if (!effects->isEffectActive(fastTabId) || m_clock.elapsed() - m_shownAt < minimumVisibleMs) {
+                return;
+            }
+            if (auto *target = effects->currentTabBoxWindow(); id(target) == m_committed) {
+                next(Step::WaitingForRemoval);
+                target->closeWindow();
+            } else {
+                fail("unexpected selection before close");
+            }
+            break;
+        case Step::WaitingForRemoval: {
+            const auto windows = effects->currentTabBoxWindowList();
+            if (windows.size() != 2 || !effects->currentTabBoxWindow()) {
+                return;
+            }
+            for (const auto *window : windows) {
+                if (id(window) == m_committed) {
+                    fail("closed dialog remained in the switcher");
+                    return;
+                }
+            }
+            if (!effects->isEffectActive(fastTabId) || !windows.contains(effects->currentTabBoxWindow())) {
+                fail("no valid selection after closing a dialog");
+                return;
+            }
+            cancelHeldGesture();
+            next(Step::CheckingRemoval);
+            break;
+        }
+        case Step::CheckingRemoval:
+            if (!hasKeyboardFocus(m_original) || m_clock.elapsed() < 100) {
+                return;
+            }
+            if (m_opened != m_closed || effects->isEffectActive(fastTabId)
+                || !input()->keyboard()->pressedKeys().isEmpty()) {
+                fail("switcher or keys remained active after window removal");
+                return;
+            }
+            effects->unloadEffect(fastTabId);
+            startGesture(Step::HoldingStockSwitcher);
+            break;
+        case Step::HoldingStockSwitcher:
+            if (m_opened == m_closed || m_clock.elapsed() - m_shownAt < minimumVisibleMs) {
+                return;
+            }
+            if (effects->isEffectLoaded(fastTabId) || !effects->currentTabBoxWindow()) {
+                fail("stock switcher did not take over after unloading FastTab");
+                return;
+            }
+            for (const auto *window : effects->stackingOrder()) {
+                if (window->internalWindow() && !window->isDeleted()) {
+                    cancelHeldGesture();
+                    next(Step::CheckingStockCancel);
+                    return;
+                }
+            }
+            break;
+        case Step::CheckingStockCancel:
+            if (!hasKeyboardFocus(m_original) || m_opened != m_closed) {
+                return;
+            }
             m_timer.stop();
-            qInfo("FASTTAB INTEGRATION PASS: forward cycle, reverse cycle, Alt commit, Escape cancel");
+            qInfo("FASTTAB INTEGRATION PASS: forward, reverse, commit, cancel, quick switch, close mid-gesture, stock fallback");
             break;
         }
     }
