@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 	echo "deb [signed-by=/etc/apt/keyrings/neon.asc] https://archive.neon.kde.org/user noble main" > /etc/apt/sources.list.d/neon.list && \
 	apt-get update && apt-get install -y --no-install-recommends \
 		build-essential cmake ninja-build git kwin-dev kwin-wayland \
-		dbus-x11 xvfb xdotool xauth xwayland kdialog libgl1-mesa-dri && \
+		dbus-daemon dbus-bin xwayland kdialog libgl1-mesa-dri && \
 	rm -rf /var/lib/apt/lists/*
 USER ubuntu
 

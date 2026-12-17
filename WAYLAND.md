@@ -242,6 +242,42 @@ all 51 tests in the original FastTab dev container with Zig 0.14.1. Zig warns
 that it targets glibc 2.41 instead of the container's 2.42. Hardware timings
 and interaction tests remain open; test-suite timings are not switch latency.
 
+### Verification so far
+
+- **Passed:** a clean Release build and two plugin load/unload cycles in a
+  private KWin 6.8.4 virtual session. The smoke test checks that FastTab starts
+  disabled and that KWin reports the expected state after each D-Bus call.
+- **Still needed:** verify drawing, input, focus, and recovery to the stock
+  switcher. Xvfb lacks DRI3 1.2, required by KWin's nested X11 backend. The
+  virtual backend loaded effects but reported output-layer rendering failures
+  on the NVIDIA test system. This is not a visual pass.
+
+To reproduce the lifecycle check, build the Docker image above and expose the
+GPU render node to the test container (adjust the path if needed):
+
+```sh
+node=/dev/dri/renderD128
+docker run --rm --device="$node" --group-add "$(stat -c %g "$node")" \
+  -v "$PWD:/src:ro" -w /src fasttab-kwin-dev bash -ec '
+    cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build /tmp/fasttab-build
+    timeout -k 2 20 bash src/kwin/smoke-test.sh /tmp/fasttab-build
+  '
+```
+
+For the next manual check, use a nested, GPU-backed KWin 6.8.4 Wayland session
+with its own configuration and D-Bus session. Point `QT_PLUGIN_PATH` at the
+build's `plugins` directory when starting the nested compositor. Set
+`QT_LOGGING_RULES=fasttab.kwin.debug=true` to log claims, selection IDs,
+and releases. From a terminal **inside that nested session**, run:
+
+```sh
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect fasttab
+# Open at least two native windows and one XWayland window. Test steps 4–6.
+qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect fasttab
+# Confirm Alt+Tab now shows KWin's normal switcher again.
+```
+
 ### Milestone 1 — Prove native switching
 
 1. [ ] Record the existing X11 behavior and baseline timings on the target
