@@ -10,6 +10,34 @@ The first question to answer is whether KWin can display a useful grid on the
 next available frame, even with many windows. Start with direct rendering and
 measure it before building a cache. See the [step-by-step migration plan](#step-by-step-migration-plan).
 
+## Installation
+
+From a terminal in your KDE Wayland session, run `./install-wayland.sh` as
+your normal user. The supported build target is KDE neon User on x86-64 with
+**KWin 6.8.4**. Docker must be accessible to your user. The host needs
+`qdbus6`, `kwriteconfig6`, `ldd`, and `sudo`. No host compiler or GPU access
+inside the build container is required.
+
+The installer checks the installed and running KWin versions, builds the
+`kwin` dev container and Release plugin, verifies shared library dependencies,
+and installs `fasttab.so` under Qt 6's `kwin/effects/plugins` directory.
+Only the system file replacement requires `sudo`. The installer loads FastTab
+over D-Bus and persists `fasttabEnabled=true` in your `kwinrc` after KWin
+confirms the effect is loaded. There is no separate daemon to start.
+
+| Command | Action |
+|---|---|
+| `./install-wayland.sh` | Build, install or update, and enable |
+| `./install-wayland.sh --build-only` | Write `zig-out/wayland/fasttab.so` without changing KDE |
+| `./install-wayland.sh --install-only` | Install and enable the previously built plugin without Docker |
+| `./install-wayland.sh --uninstall` | Unload, remove your enablement setting, and remove the system plugin |
+
+After updating, sign out and back in if Qt still uses the old library. To
+disable just for your account, turn off **FastTab** in Desktop Effects
+instead of uninstalling the shared file. Uninstall also works from a TTY.
+The installer leaves [shortcut bindings](#keyboard-shortcuts) and
+[TabBox delay](#remove-intentional-display-latency-when-benchmarking) to you.
+
 ## What changes on Wayland
 
 The [X11 implementation](spec.md) uses a background worker, XCB keyboard grabs,
