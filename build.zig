@@ -124,6 +124,13 @@ pub fn build(b: *std.Build) void {
     }));
     test_step.dependOn(&b.addRunArtifact(navigation_test).step);
 
+    const core_test = b.addTest(.{
+        .root_source_file = b.path("src/core.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    test_step.dependOn(&b.addRunArtifact(core_test).step);
+
     // App filter test (filterItemsByClass + SwitchMode infrastructure)
     const app_filter_test = b.addTest(.{
         .root_source_file = b.path("src/tests/app_filter_test.zig"),

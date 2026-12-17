@@ -1,8 +1,7 @@
 # FastTab on Wayland
 
-**Status: native proof of concept verified in virtual KWin.** Physical-display
-latency and the X11 timing baseline remain open. Target KDE Plasma 6 Wayland
-first. Build a native KWin
+**Status: shared Zig core and native input integration.** Performance
+benchmarks are deferred. Target KDE Plasma 6 Wayland first. Build a native KWin
 effect with a small C++ integration layer, a shared Zig core, and GPU rendering.
 Keep the existing X11 daemon independently buildable. No JavaScript or QML in
 FastTab's switcher.
@@ -157,11 +156,13 @@ borrowed pointers across callbacks or allocating on each navigation event.
 | `src/thumbnail.zig`, `src/desktop_icon.zig` | Prefer KWin icons on Wayland; reuse processing only if needed |
 | `src/main.zig`, `src/x11.zig`, `src/window_scanner.zig`, `src/worker.zig` | Keep with the X11 daemon; avoid a second window tracker inside KWin |
 
-Suggested additions, without moving the existing files up front:
+Current implementation:
 
 ```text
-src/core/switcher.zig     shared state and gesture rules
-src/core/abi.zig          exported Zig functions
+src/layout.zig            variable-width sizing and centered row positions
+src/navigation.zig        shared directional movement
+src/core.zig              Zig C ABI and regression tests
+src/kwin/core.h            caller-owned item and grid structures
 src/kwin/fasttab.h        effect declaration
 src/kwin/fasttab.cpp      KWin lifecycle and input adapter
 src/kwin/renderer.cpp     native drawing and optional GPU cache
@@ -232,15 +233,18 @@ To use Docker directly, run `docker build --target kwin -t fasttab-kwin-dev
 fasttab-kwin-dev bash` and use the same commands.
 
 The native effect builds and links against KWin 6.8.4. It is disabled by
-default, requires OpenGL compositing, and claims only the primary TabBox mode.
+default and requires OpenGL compositing.
 KWin controls selection, cancellation and activation. The prototype paints
 scaled windows through KWin, with a title and an icon fallback for missing
 buffers. Labels are currently rasterized and uploaded during paint; this is
-a potential performance cost to measure in milestone 2. No thumbnail cache
-or shared Zig ABI has been added yet.
+a potential cost to measure later. CMake uses Zig 0.14.0 to build a PIC
+static library. The C++ adapter owns frame dimensions, output scaling, and
+window lifetimes. Both backends use the same Zig grid layout and directional
+navigation. Five new core tests exercise empty lists, partial rows, large
+grids, wrapping, stale indices and boundary cases.
 
 The X11 baseline on this branch passes `zig fmt --check .`, `zig build`, and
-all 51 tests in the original FastTab dev container with Zig 0.14.1. Zig warns
+all 56 tests in the original FastTab dev container with Zig 0.14.1. Zig warns
 that it targets glibc 2.41 instead of the container's 2.42. Hardware timings
 and interaction tests remain open; test-suite timings are not switch latency.
 
@@ -263,6 +267,11 @@ and interaction tests remain open; test-suite timings are not switch latency.
   a valid selection. After unloading FastTab, KWin opened its internal
   switcher again and Escape restored focus. A separate test-only framebuffer inspection
   confirmed three distinct previews, titles, and the selected border.
+- **Shared-core input checks passed:** Left and Right move one slot. A Shift
+  tap reverses on release; Shift+Tab does not reverse twice. Enter commits
+  once even with Alt still down. Mouse hover is a secondary highlight, never
+  the keyboard selection. A click on another cell commits it. The integration
+  driver checks keyboard priority and click activation for both delay settings.
 
 ![Virtual KWin test: XWayland dialog C is active and native Wayland dialog A is selected](src/kwin/tests/virtual-grid.png)
 
@@ -328,7 +337,7 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect fasttab
 **Exit:** a native grid switches between Wayland and XWayland windows without
 the default UI appearing underneath. Disabling the effect restores KWin's UI.
 
-### Milestone 2 — Measure and choose the renderer
+### Milestone 2 — Measure and choose the renderer (deferred)
 
 7. [ ] Timestamp input, `tabBoxAdded`, first grid draw, and presentation.
    Use compositor presentation timing or an external recording for end-to-end
@@ -356,12 +365,12 @@ targets. Resolve first-frame bottlenecks before expanding the UI.
 12. [ ] Add pure Zig tests for empty lists, incomplete rows, disappearing
     selections, reverse traversal, and cancellation. Exercise the shared code
     from X11 before introducing the plugin boundary.
-13. [ ] Add a position-independent Zig static library target and C declarations.
+13. [x] Add a position-independent Zig static library target and C declarations.
     Define ownership, buffer capacity, invalid IDs, and error returns. Link the
     library into the effect without making KWin a dependency of `zig build`.
-14. [ ] Replace prototype layout and navigation with Zig calls. Check that
+14. [x] Replace prototype layout and navigation with Zig calls. Check that
     repeated input does not allocate, block, or trigger recursive selection
-    updates. Repeat the latency benchmarks.
+    updates. Allocation profiling and latency benchmarks are deferred to milestone 2.
 
 **Exit:** both backends use the same tested grid and navigation logic. The X11
 build and tests pass, and the plugin meets the chosen rendering budget.

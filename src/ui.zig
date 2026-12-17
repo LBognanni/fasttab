@@ -97,121 +97,30 @@ pub const ThumbnailSize = layout_module.ThumbnailSize;
 pub const MAX_THUMBNAIL_WIDTH = layout_module.MAX_THUMBNAIL_WIDTH;
 
 pub fn calculateGridLayout(items: []DisplayWindow, target_height: u32) GridLayout {
-    if (items.len == 0) {
-        return GridLayout{
-            .columns = 0,
-            .rows = 0,
-            .item_height = target_height,
-            .total_width = PADDING * 2,
-            .total_height = PADDING * 2,
-        };
-    }
-
-    var total_item_width: u32 = 0;
-    for (items) |*item| {
-        const size = calculateThumbnailSize(item.source_width, item.source_height, MAX_THUMBNAIL_WIDTH, target_height);
-        item.display_width = size.width;
-        item.display_height = size.height;
-        total_item_width += item.display_width;
-    }
-
-    const item_full_height = target_height + TITLE_SPACING + @as(u32, @intCast(TITLE_FONT_SIZE));
-
-    var best_columns: u32 = 1;
-    var best_rows: u32 = @intCast(items.len);
-
-    var cols: u32 = 1;
-    while (cols <= items.len) : (cols += 1) {
-        const rows = (items.len + cols - 1) / cols;
-
-        const avg_width = total_item_width / @as(u32, @intCast(items.len));
-        const estimated_width = PADDING * 2 + cols * avg_width + (cols - 1) * SPACING;
-        const estimated_height = PADDING * 2 + @as(u32, @intCast(rows)) * item_full_height + (@as(u32, @intCast(rows)) - 1) * SPACING;
-
-        if (estimated_width <= MAX_GRID_WIDTH and estimated_height <= MAX_GRID_HEIGHT) {
-            best_columns = cols;
-            best_rows = @intCast(rows);
-        } else if (estimated_width > MAX_GRID_WIDTH) {
-            break;
-        }
-    }
-
-    var max_row_width: u32 = 0;
-    var row_start: u32 = 0;
-    while (row_start < items.len) {
-        const items_in_row = @min(best_columns, @as(u32, @intCast(items.len)) - row_start);
-        const row_width = calculateRowWidth(items, row_start, items_in_row);
-        if (row_width > max_row_width) {
-            max_row_width = row_width;
-        }
-        row_start += best_columns;
-    }
-    const total_width = PADDING * 2 + max_row_width;
-    const total_height = PADDING * 2 + best_rows * item_full_height + (best_rows - 1) * SPACING;
-
-    return GridLayout{
-        .columns = best_columns,
-        .rows = best_rows,
-        .item_height = target_height,
-        .total_width = total_width,
-        .total_height = total_height,
-    };
+    return layout_module.calculateGridLayout(items, target_height);
 }
 
 pub fn calculateBestLayout(items: []DisplayWindow) GridLayout {
-    var layout = calculateGridLayout(items, THUMBNAIL_HEIGHT);
-    var current_height: u32 = THUMBNAIL_HEIGHT;
-    while (layout.total_height > MAX_GRID_HEIGHT and current_height > 60) {
-        current_height -= 10;
-        layout = calculateGridLayout(items, current_height);
-    }
-    return layout;
+    return layout_module.calculateBestLayout(items);
 }
 
 pub fn calculateRowWidth(items: []DisplayWindow, start_idx: u32, count: u32) u32 {
-    var width: u32 = 0;
-    const end = @min(start_idx + count, @as(u32, @intCast(items.len)));
-    var i = start_idx;
-    while (i < end) : (i += 1) {
-        width += items[i].display_width;
-        if (i < end - 1) {
-            width += SPACING;
-        }
-    }
-    return width;
+    return layout_module.calculateRowWidth(items, start_idx, count);
 }
 
 pub fn getItemAtPosition(items: []DisplayWindow, layout: GridLayout, mouse_pos: rl.Vector2) ?usize {
-    if (items.len == 0) return null;
-
-    const item_full_height = layout.item_height + TITLE_SPACING + @as(u32, @intCast(TITLE_FONT_SIZE));
-
-    var item_idx: usize = 0;
-    var row: u32 = 0;
-    while (row < layout.rows and item_idx < items.len) : (row += 1) {
-        const items_in_row = @min(layout.columns, @as(u32, @intCast(items.len)) - @as(u32, @intCast(item_idx)));
-
-        const row_width = calculateRowWidth(items, @intCast(item_idx), items_in_row);
-        var x: f32 = @floatFromInt(PADDING + (layout.total_width - 2 * PADDING - row_width) / 2);
-        const y: f32 = @floatFromInt(PADDING + row * (item_full_height + SPACING));
-
-        var col: u32 = 0;
-        while (col < items_in_row) : (col += 1) {
-            const item = &items[item_idx];
-
-            const hit_rect = rl.Rectangle{
-                .x = x - @as(f32, @floatFromInt(SELECTION_BORDER)),
-                .y = y - @as(f32, @floatFromInt(SELECTION_BORDER)),
-                .width = @as(f32, @floatFromInt(item.display_width + 2 * SELECTION_BORDER)),
-                .height = @as(f32, @floatFromInt(item_full_height + 2 * SELECTION_BORDER)),
-            };
-
-            if (rl.CheckCollisionPointRec(mouse_pos, hit_rect)) {
-                return item_idx;
-            }
-
-            x += @as(f32, @floatFromInt(item.display_width + SPACING));
-            item_idx += 1;
+    const item_full_height = layout.item_height + layout_module.TITLE_HEIGHT;
+    var positions = layout_module.itemPositions(items, layout);
+    while (positions.next()) |position| {
+        const item = &items[position.index];
+        const hit_rect = rl.Rectangle{
+            .x = @as(f32, @floatFromInt(position.x)) - @as(f32, @floatFromInt(SELECTION_BORDER)),
+            .y = @as(f32, @floatFromInt(position.y)) - @as(f32, @floatFromInt(SELECTION_BORDER)),
+            .width = @floatFromInt(item.display_width + 2 * SELECTION_BORDER),
+            .height = @floatFromInt(item_full_height + 2 * SELECTION_BORDER),
+        };
+        if (rl.CheckCollisionPointRec(mouse_pos, hit_rect)) {
+            return position.index;
         }
     }
     return null;
@@ -344,7 +253,7 @@ fn drawTruncatedText(font: rl.Font, text: []const u8, x: f32, y: f32, font_size:
 pub fn renderSwitcher(items: []DisplayWindow, layout: GridLayout, selected_index: usize, mouseover_index: ?usize, font: rl.Font, downsample_shader: ?*const DownsampleShader) void {
     if (items.len == 0) return;
 
-    const item_full_height = layout.item_height + TITLE_SPACING + @as(u32, @intCast(TITLE_FONT_SIZE));
+    const item_full_height = layout.item_height + layout_module.TITLE_HEIGHT;
 
     const bg_rect = rl.Rectangle{
         .x = 0,
@@ -354,116 +263,84 @@ pub fn renderSwitcher(items: []DisplayWindow, layout: GridLayout, selected_index
     };
     rl.DrawRectangleRounded(bg_rect, ROUNDNESS, 16, BACKGROUND_COLOR);
 
-    var item_idx: usize = 0;
-    var row: u32 = 0;
-    while (row < layout.rows and item_idx < items.len) : (row += 1) {
-        const items_in_row = @min(layout.columns, @as(u32, @intCast(items.len)) - @as(u32, @intCast(item_idx)));
+    var positions = layout_module.itemPositions(items, layout);
+    while (positions.next()) |position| {
+        const item_idx = position.index;
+        const x: f32 = @floatFromInt(position.x);
+        const y: f32 = @floatFromInt(position.y);
+        const item = &items[item_idx];
+        const is_selected = item_idx == selected_index;
 
-        const row_width = calculateRowWidth(items, @intCast(item_idx), items_in_row);
-        var x: f32 = @floatFromInt(PADDING + (layout.total_width - 2 * PADDING - row_width) / 2);
-        const y: f32 = @floatFromInt(PADDING + row * (item_full_height + SPACING));
-
-        var col: u32 = 0;
-        while (col < items_in_row) : (col += 1) {
-            const item = &items[item_idx];
-            const is_selected = item_idx == selected_index;
-
-            if (is_selected) {
+        if (is_selected) {
+            const highlight_rect = rl.Rectangle{
+                .x = x - @as(f32, @floatFromInt(SELECTION_BORDER)),
+                .y = y - @as(f32, @floatFromInt(SELECTION_BORDER)),
+                .width = @as(f32, @floatFromInt(item.display_width + 2 * SELECTION_BORDER)),
+                .height = @as(f32, @floatFromInt(item_full_height + 2 * SELECTION_BORDER)),
+            };
+            rl.DrawRectangleRounded(highlight_rect, ROUNDNESS, 5, HIGHLIGHT_COLOR);
+            rl.DrawRectangleRoundedLinesEx(highlight_rect, ROUNDNESS, 5, 2, HIGHLIGHT_COLOR_LINES);
+        } else if (mouseover_index) |mi| {
+            if (item_idx == mi) {
                 const highlight_rect = rl.Rectangle{
                     .x = x - @as(f32, @floatFromInt(SELECTION_BORDER)),
                     .y = y - @as(f32, @floatFromInt(SELECTION_BORDER)),
                     .width = @as(f32, @floatFromInt(item.display_width + 2 * SELECTION_BORDER)),
                     .height = @as(f32, @floatFromInt(item_full_height + 2 * SELECTION_BORDER)),
                 };
-                rl.DrawRectangleRounded(highlight_rect, ROUNDNESS, 5, HIGHLIGHT_COLOR);
-                rl.DrawRectangleRoundedLinesEx(highlight_rect, ROUNDNESS, 5, 2, HIGHLIGHT_COLOR_LINES);
-            } else if (mouseover_index) |mi| {
-                if (item_idx == mi) {
-                    const highlight_rect = rl.Rectangle{
-                        .x = x - @as(f32, @floatFromInt(SELECTION_BORDER)),
-                        .y = y - @as(f32, @floatFromInt(SELECTION_BORDER)),
-                        .width = @as(f32, @floatFromInt(item.display_width + 2 * SELECTION_BORDER)),
-                        .height = @as(f32, @floatFromInt(item_full_height + 2 * SELECTION_BORDER)),
-                    };
-                    rl.DrawRectangleRounded(highlight_rect, ROUNDNESS, 5, HIGHLIGHT_COLOR_LESS);
-                    rl.DrawRectangleRoundedLinesEx(highlight_rect, ROUNDNESS, 5, 2, HIGHLIGHT_COLOR_LESS_LINES);
-                }
+                rl.DrawRectangleRounded(highlight_rect, ROUNDNESS, 5, HIGHLIGHT_COLOR_LESS);
+                rl.DrawRectangleRoundedLinesEx(highlight_rect, ROUNDNESS, 5, 2, HIGHLIGHT_COLOR_LESS_LINES);
             }
+        }
 
-            // Vertically center thumbnail within the item_height cell area.
-            // For items shorter than item_height (wide/short windows constrained
-            // by MAX_THUMBNAIL_WIDTH), this centers the preview in the cell.
-            const thumb_y = y + @as(f32, @floatFromInt((layout.item_height - item.display_height) / 2));
+        // Vertically center thumbnail within the item_height cell area.
+        // For items shorter than item_height (wide/short windows constrained
+        // by MAX_THUMBNAIL_WIDTH), this centers the preview in the cell.
+        const thumb_y = y + @as(f32, @floatFromInt((layout.item_height - item.display_height) / 2));
 
-            const dest_rect = rl.Rectangle{
-                .x = x,
-                .y = thumb_y,
-                .width = @floatFromInt(item.display_width),
-                .height = @floatFromInt(item.display_height),
-            };
+        const dest_rect = rl.Rectangle{
+            .x = x,
+            .y = thumb_y,
+            .width = @floatFromInt(item.display_width),
+            .height = @floatFromInt(item.display_height),
+        };
 
-            const source_rect = rl.Rectangle{
+        const source_rect = rl.Rectangle{
+            .x = 0,
+            .y = 0,
+            .width = @floatFromInt(item.thumbnail_texture.width),
+            .height = @floatFromInt(item.thumbnail_texture.height),
+        };
+
+        if (item.thumbnail_ready) {
+            // Use downsample shader for high-quality scaling if available
+            if (downsample_shader) |shader| {
+                shader.begin(source_rect.width, source_rect.height, dest_rect.width, dest_rect.height);
+                rl.DrawTexturePro(item.thumbnail_texture, source_rect, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
+                shader.end();
+            } else {
+                rl.DrawTexturePro(item.thumbnail_texture, source_rect, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
+            }
+        } else if (item.cached_snapshot) |snapshot| {
+            // Show cached snapshot of last-known thumbnail while reacquiring.
+            // Negate height to flip Y — raylib RenderTextures are rendered bottom-up.
+            const snap_src = rl.Rectangle{
                 .x = 0,
                 .y = 0,
-                .width = @floatFromInt(item.thumbnail_texture.width),
-                .height = @floatFromInt(item.thumbnail_texture.height),
+                .width = @floatFromInt(snapshot.texture.width),
+                .height = -@as(f32, @floatFromInt(snapshot.texture.height)),
             };
+            rl.DrawTexturePro(snapshot.texture, snap_src, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
+        } else {
+            const fallback_bg = rl.Color{ .r = 0x18, .g = 0x18, .b = 0x18, .a = 230 };
+            rl.DrawRectangleRounded(dest_rect, 0.06, 6, fallback_bg);
 
-            if (item.thumbnail_ready) {
-                // Use downsample shader for high-quality scaling if available
-                if (downsample_shader) |shader| {
-                    shader.begin(source_rect.width, source_rect.height, dest_rect.width, dest_rect.height);
-                    rl.DrawTexturePro(item.thumbnail_texture, source_rect, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
-                    shader.end();
-                } else {
-                    rl.DrawTexturePro(item.thumbnail_texture, source_rect, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
-                }
-            } else if (item.cached_snapshot) |snapshot| {
-                // Show cached snapshot of last-known thumbnail while reacquiring.
-                // Negate height to flip Y — raylib RenderTextures are rendered bottom-up.
-                const snap_src = rl.Rectangle{
-                    .x = 0,
-                    .y = 0,
-                    .width = @floatFromInt(snapshot.texture.width),
-                    .height = -@as(f32, @floatFromInt(snapshot.texture.height)),
-                };
-                rl.DrawTexturePro(snapshot.texture, snap_src, dest_rect, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
-            } else {
-                const fallback_bg = rl.Color{ .r = 0x18, .g = 0x18, .b = 0x18, .a = 230 };
-                rl.DrawRectangleRounded(dest_rect, 0.06, 6, fallback_bg);
-
-                if (item.icon_texture) |icon_tex| {
-                    const thumb_h: f32 = @floatFromInt(item.display_height);
-                    const thumb_w: f32 = @floatFromInt(item.display_width);
-                    const icon_size = thumb_h * 0.55;
-                    const icon_x = x + (thumb_w - icon_size) / 2.0;
-                    const icon_y = thumb_y + (thumb_h - icon_size) / 2.0;
-                    const icon_src = rl.Rectangle{
-                        .x = 0,
-                        .y = 0,
-                        .width = @floatFromInt(icon_tex.width),
-                        .height = @floatFromInt(icon_tex.height),
-                    };
-                    const icon_dst = rl.Rectangle{
-                        .x = icon_x,
-                        .y = icon_y,
-                        .width = icon_size,
-                        .height = icon_size,
-                    };
-                    rl.DrawTexturePro(icon_tex, icon_src, icon_dst, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
-                }
-            }
-
-            // Draw icon overlay at bottom-center of grid cell (when live texture or cached snapshot is shown).
-            // Uses item_height (not display_height) so the icon stays a consistent size
-            // even for wide/short windows that have a smaller display_height.
-            if ((item.thumbnail_ready or item.cached_snapshot != null) and item.icon_texture != null) {
-                const icon_tex = item.icon_texture.?;
-                const cell_h: f32 = @floatFromInt(layout.item_height);
+            if (item.icon_texture) |icon_tex| {
+                const thumb_h: f32 = @floatFromInt(item.display_height);
                 const thumb_w: f32 = @floatFromInt(item.display_width);
-                const icon_size = cell_h * ICON_HEIGHT_RATIO;
+                const icon_size = thumb_h * 0.55;
                 const icon_x = x + (thumb_w - icon_size) / 2.0;
-                const icon_y = y + cell_h - icon_size + (cell_h * ICON_BOTTOM_OVERHANG);
+                const icon_y = thumb_y + (thumb_h - icon_size) / 2.0;
                 const icon_src = rl.Rectangle{
                     .x = 0,
                     .y = 0,
@@ -478,13 +355,35 @@ pub fn renderSwitcher(items: []DisplayWindow, layout: GridLayout, selected_index
                 };
                 rl.DrawTexturePro(icon_tex, icon_src, icon_dst, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
             }
-
-            // Title is always positioned at the bottom of the cell
-            const title_y = y + @as(f32, @floatFromInt(layout.item_height + TITLE_SPACING));
-            drawTruncatedText(font, item.title, x, title_y, @floatFromInt(TITLE_FONT_SIZE), @floatFromInt(item.display_width), TITLE_COLOR);
-
-            x += @as(f32, @floatFromInt(item.display_width + SPACING));
-            item_idx += 1;
         }
+
+        // Draw icon overlay at bottom-center of grid cell (when live texture or cached snapshot is shown).
+        // Uses item_height (not display_height) so the icon stays a consistent size
+        // even for wide/short windows that have a smaller display_height.
+        if ((item.thumbnail_ready or item.cached_snapshot != null) and item.icon_texture != null) {
+            const icon_tex = item.icon_texture.?;
+            const cell_h: f32 = @floatFromInt(layout.item_height);
+            const thumb_w: f32 = @floatFromInt(item.display_width);
+            const icon_size = cell_h * ICON_HEIGHT_RATIO;
+            const icon_x = x + (thumb_w - icon_size) / 2.0;
+            const icon_y = y + cell_h - icon_size + (cell_h * ICON_BOTTOM_OVERHANG);
+            const icon_src = rl.Rectangle{
+                .x = 0,
+                .y = 0,
+                .width = @floatFromInt(icon_tex.width),
+                .height = @floatFromInt(icon_tex.height),
+            };
+            const icon_dst = rl.Rectangle{
+                .x = icon_x,
+                .y = icon_y,
+                .width = icon_size,
+                .height = icon_size,
+            };
+            rl.DrawTexturePro(icon_tex, icon_src, icon_dst, rl.Vector2{ .x = 0, .y = 0 }, 0, rl.WHITE);
+        }
+
+        // Title is always positioned at the bottom of the cell
+        const title_y = y + @as(f32, @floatFromInt(layout.item_height + TITLE_SPACING));
+        drawTruncatedText(font, item.title, x, title_y, @floatFromInt(TITLE_FONT_SIZE), @floatFromInt(item.display_width), TITLE_COLOR);
     }
 }

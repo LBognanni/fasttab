@@ -13,6 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 		dbus-daemon dbus-bin xwayland kdialog libgl1-mesa-dri && \
 	rm -rf /var/lib/apt/lists/*
 RUN install -d -m 1777 /tmp/.X11-unix
+RUN curl -fsSL --retry 3 https://ziglang.org/download/0.14.0/zig-linux-x86_64-0.14.0.tar.xz -o /tmp/zig.tar.xz && \
+	echo "473ec26806133cf4d1918caf1a410f8403a13d979726a9045b421b685031a982  /tmp/zig.tar.xz" | sha256sum -c - && \
+	mkdir /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && \
+	ln -s /opt/zig/zig /usr/local/bin/zig && rm /tmp/zig.tar.xz
 USER ubuntu
 
 FROM ubuntu:${UBUNTU_VERSION} AS x11

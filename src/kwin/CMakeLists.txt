@@ -9,11 +9,25 @@ include(KDEInstallDirs6)
 # Native effects use KWin's private ABI. Build against the running release.
 find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Quick)
 find_package(KWin 6.8.4 EXACT CONFIG REQUIRED)
+find_program(ZIG zig REQUIRED)
+
+# The X11 executable imports these same Zig modules directly. No raylib or XCB
+# is linked into the core used by KWin.
+set(core "${CMAKE_CURRENT_BINARY_DIR}/libfasttab_core.a")
+add_custom_command(OUTPUT "${core}"
+    COMMAND "${ZIG}" build-lib "${CMAKE_CURRENT_SOURCE_DIR}/../core.zig"
+        -OReleaseSafe -fPIC -fcompiler-rt -femit-bin=${core}
+    DEPENDS ../core.zig ../layout.zig ../navigation.zig
+    VERBATIM
+)
+add_custom_target(fasttab_core DEPENDS "${core}")
 
 set(CMAKE_AUTOMOC ON)
 list(APPEND CMAKE_AUTOMOC_MACRO_NAMES KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED)
 add_library(fasttab MODULE fasttab.cpp fasttab.h renderer.cpp renderer.h metadata.json)
-target_link_libraries(fasttab PRIVATE KWin::kwin)
+add_dependencies(fasttab fasttab_core)
+target_link_libraries(fasttab PRIVATE KWin::kwin "${core}")
+target_link_options(fasttab PRIVATE "LINKER:--exclude-libs,libfasttab_core.a" "LINKER:-z,defs")
 set_target_properties(fasttab PROPERTIES
     PREFIX ""
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/kwin/effects/plugins"
