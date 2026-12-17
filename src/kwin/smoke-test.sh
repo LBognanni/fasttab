@@ -10,6 +10,7 @@ export HOME
 HOME=$(mktemp -d)
 trap 'rm -rf "$HOME"' EXIT
 export XDG_RUNTIME_DIR=$HOME/run XDG_CONFIG_HOME=$HOME/.config
+export XDG_STATE_HOME=$HOME/.local/state
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
 unset WAYLAND_DISPLAY DISPLAY WAYLAND_SOCKET
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -22,10 +23,12 @@ if [[ ${2:-} == --integration ]]; then
         QT_LOGGING_RULES+=';fasttab.filter.debug=true'
     fi
     printf '[TabBox]\nDelayTime=%s\n' "${DELAY_MS:-90}" >"$XDG_CONFIG_HOME/kwinrc"
+    export shortcut_helper="$(dirname "$(realpath "$0")")/shortcuts.py"
     cat >"$XDG_CONFIG_HOME/kglobalshortcutsrc" <<'SHORTCUTS'
 [kwin]
-Walk Through Windows of Current Application=Meta+Tab,none,Walk Through Windows of Current Application
-Walk Through Windows of Current Application (Reverse)=Meta+Shift+Tab,none,Walk Through Windows of Current Application (Reverse)
+Overview=Meta+W\tMeta+Tab,Meta+W,Toggle Overview
+Walk Through Windows=Alt+Tab,Alt+Tab,Walk Through Windows
+Walk Through Windows (Reverse)=Alt+Shift+Tab,Alt+Shift+Tab,Walk Through Windows (Reverse)
 SHORTCUTS
 fi
 
@@ -68,6 +71,8 @@ for cycle in 1 2; do
 done
 if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
     effect loadEffect | grep -q 'boolean true'
+    python3 "$shortcut_helper" configure
+    python3 "$shortcut_helper" configure
     for letter in A B; do
         QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=fasttab-integration \
             kdialog --title "FastTab Test $letter" --msgbox "Test dialog $letter" 2>>"$HOME/clients.log" &
@@ -89,6 +94,7 @@ if [[ ${FASTTAB_KWIN_INTEGRATION_TEST:-} == 1 ]]; then
          "$(grep -c 'Released TabBox' "$HOME/kwin.log")"
     effect unloadEffect fasttab_test_driver >/dev/null
     effect isEffectLoaded | grep -q 'boolean false'
+    python3 "$shortcut_helper" restore | grep 'Restored previous Super+Tab shortcuts'
 fi
 if grep -q 'Failed to find a working output layer configuration' "$HOME/kwin.log"; then
     echo 'KWin loaded the effect but could not render the virtual output.' >&2

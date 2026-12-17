@@ -47,8 +47,9 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.debug fasttab libraryPath
 
 To disable just for your account, turn off **FastTab** in Desktop Effects
 instead of uninstalling the shared file. Uninstall also works from a TTY.
-The installer leaves [shortcut bindings](#keyboard-shortcuts) and
-[TabBox delay](#remove-intentional-display-latency-when-benchmarking) to you.
+Both install modes configure [Super+Tab](#keyboard-shortcuts) through KDE
+using `python3` and `busctl`. The [TabBox delay](#remove-intentional-display-latency-when-benchmarking)
+is unchanged.
 
 ## What changes on Wayland
 
@@ -370,9 +371,13 @@ Leaving the panel or closing TabBox restores KWin's cursor. Verified with
 
 ### Keyboard shortcuts
 
-In **System Settings → Keyboard → Shortcuts → KWin**, assign the following
-actions. FastTab follows KWin's configured bindings. Unlike the X11 daemon,
-the Wayland effect needs these shortcuts enabled.
+The installer adds Super+Tab and Super+Shift+Tab to KWin's current-application
+actions, moving them from standard window cycling or Overview if necessary.
+It keeps other bindings, including Super+W for Overview. If a different action
+owns a shortcut or Overview would lose its only binding, resolve the conflict
+in **System Settings → Keyboard → Shortcuts → KWin** and rerun `--install-only`.
+Uninstalling from the Wayland session restores the previous bindings if the
+affected actions have not been customized since installation.
 
 | KWin action | Recommended shortcut |
 |---|---|

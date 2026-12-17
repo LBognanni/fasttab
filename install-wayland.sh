@@ -13,12 +13,13 @@ case "$mode" in
     --help|-h)
         cat <<'EOF'
 Usage: ./install-wayland.sh [option]
-  (no option)     Build, install or update, and enable FastTab in KDE Wayland
+  (no option)     Build, install or update, and enable FastTab and Super+Tab
   --build-only    Build zig-out/wayland/fasttab.so without changing KDE
-  --install-only  Install and enable a previously built plugin
+  --install-only  Install a previously built plugin and configure Super+Tab
   --uninstall     Disable FastTab and remove the system plugin
 
 Run as your normal desktop user. Only system file operations use sudo.
+Super+Tab and Super+Shift+Tab cycle windows of the current application.
 EOF
         exit 0 ;;
     --install|--build-only|--install-only|--uninstall) ;;
@@ -72,11 +73,19 @@ lock_install() {
     flock -n 9 || die "Another FastTab installation is in progress."
 }
 
+shortcuts() {
+    python3 "$root/src/kwin/shortcuts.py" "$1" ||
+        echo "FastTab: Could not $1 Super+Tab. Check System Settings → Keyboard → Shortcuts → KWin." >&2
+}
+
 if [[ $mode == --uninstall ]]; then
     lock_install
     # Also allow removal from a TTY after a KWin upgrade.
     if [[ ${XDG_SESSION_TYPE:-} == wayland ]] && [[ $(effect isEffectLoaded 2>/dev/null || true) == true ]]; then
         effect unloadEffect
+    fi
+    if [[ ${XDG_SESSION_TYPE:-} == wayland ]]; then
+        shortcuts restore
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key fasttabEnabled --delete
     sudo rm -f -- "$dest"
@@ -159,4 +168,4 @@ sudo rm -f -- "$backup"
 sudo find "$versions" -mindepth 1 -maxdepth 1 -type d ! -name "$digest" -exec rm -rf -- '{}' +
 kwriteconfig6 --file kwinrc --group Plugins --key fasttabEnabled true
 echo "FastTab ${digest:0:12} is running. Hold Alt and press Tab to try it."
-echo "For Super+Tab, bind KWin's 'Walk Through Windows of Current Application' in System Settings."
+shortcuts configure
