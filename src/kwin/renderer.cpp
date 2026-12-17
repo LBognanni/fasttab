@@ -91,6 +91,24 @@ void roundedRect(const RenderTarget &target, const RenderViewport &viewport, GLS
     vbo->render(clip, GL_TRIANGLE_STRIP, true);
 }
 
+void paintImage(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
+                const Region &clip, const Rect &pixels, const QImage &image)
+{
+    auto texture = GLTexture::upload(image);
+    if (!texture) {
+        return;
+    }
+    auto matrix = viewport.projectionMatrix();
+    matrix.translate(pixels.x(), pixels.y());
+    ShaderBinder binder(shader);
+    shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, matrix);
+    shader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
+    shader->setUniform(GLShader::IntUniform::Sampler, 0);
+    texture->bind();
+    texture->render(clip, pixels.size(), true);
+    texture->unbind();
+}
+
 void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLShader *shader,
                  const Region &clip, const RectF &rect, EffectWindow *window, bool live,
                  qreal cell_scale)
@@ -133,19 +151,7 @@ void paintLabel(const RenderTarget &target, const RenderViewport &viewport, GLSh
                          painter.fontMetrics().elidedText(window->caption(), Qt::ElideRight, title_rect.width()));
     }
 
-    auto texture = GLTexture::upload(image);
-    if (!texture) {
-        return;
-    }
-    auto matrix = viewport.projectionMatrix();
-    matrix.translate(pixels.x(), pixels.y());
-    ShaderBinder binder(shader);
-    shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, matrix);
-    shader->setColorspaceUniforms(ColorDescription::sRGB, target.colorDescription(), RenderingIntent::Perceptual);
-    shader->setUniform(GLShader::IntUniform::Sampler, 0);
-    texture->bind();
-    texture->render(clip, pixels.size(), true);
-    texture->unbind();
+    paintImage(target, viewport, shader, clip, pixels, image);
 }
 
 bool paintPreview(ThumbnailFilter &filter, EffectWindow *window, const SurfaceItem *surface,
@@ -300,7 +306,8 @@ ThumbnailFilter::~ThumbnailFilter() = default;
 bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewport,
                  const Region &device_region, LogicalOutput *screen,
                  const QList<EffectWindow *> &windows, EffectWindow *selected,
-                  const GridGeometry &geometry, qsizetype hovered, ThumbnailFilter &filter)
+                  const GridGeometry &geometry, qsizetype hovered, ThumbnailFilter &filter,
+                  const CursorOverlay &cursor)
 {
     if (!screen || windows.isEmpty() || device_region.isEmpty() || effects->isScreenLocked()) {
         return true;
@@ -314,7 +321,9 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     const qreal scale = geometry.scale;
     const Region damage = device_region & viewport.mapToDeviceCoordinatesAligned(panel);
     const Region clip = framebufferClip(render_target, viewport, damage);
-    if (clip.isEmpty()) {
+    const Region cursor_clip = framebufferClip(render_target, viewport,
+        device_region & viewport.mapToDeviceCoordinatesAligned(cursor.bounds));
+    if (clip.isEmpty() && cursor_clip.isEmpty()) {
         return true;
     }
 
@@ -346,7 +355,9 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
     glEnable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    roundedRect(render_target, viewport, rounded, clip, panel, QColor(34, 34, 34, 217));
+    if (!clip.isEmpty()) {
+        roundedRect(render_target, viewport, rounded, clip, panel, QColor(34, 34, 34, 217));
+    }
     const int stroke = std::max(1, qRound(2 * scale * viewport.scale()));
     const qreal margin = stroke / viewport.scale();
 
@@ -396,6 +407,13 @@ bool paintFastTab(const RenderTarget &render_target, const RenderViewport &viewp
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             paintLabel(render_target, viewport, label_shader, cell_clip, content, window, live, scale);
         }
+    }
+    if (label_shader && !cursor_clip.isEmpty()) {
+        glEnable(GL_SCISSOR_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        paintImage(render_target, viewport, label_shader, cursor_clip,
+                   cursor.bounds.scaled(viewport.scale()).rounded(), cursor.image);
     }
     return true;
 }

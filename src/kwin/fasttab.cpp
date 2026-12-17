@@ -4,6 +4,8 @@
 #include "renderer.h"
 
 #include <core/output.h>
+#include <cursor.h>
+#include <cursorsource.h>
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
 #include <input.h>
@@ -39,6 +41,14 @@ FastTabEffect::FastTabEffect()
         }
     });
     connect(effects, &EffectsHandler::screenAdded, this, &FastTabEffect::updateScreen);
+    auto *cursors = Cursors::self();
+    connect(cursors, &Cursors::positionChanged, this, &FastTabEffect::updateCursor);
+    connect(cursors, &Cursors::currentCursorChanged, this, &FastTabEffect::updateCursor);
+    connect(cursors, &Cursors::hiddenChanged, this, [this] {
+        if (!effects->isCursorHidden()) {
+            updateCursor();
+        }
+    });
     connect(effects, &EffectsHandler::screenRemoved, this, &FastTabEffect::updateScreen);
     connect(effects, &EffectsHandler::screenAboutToLock, this, [this]() {
         if (m_tabBoxReferenced) {
@@ -73,7 +83,7 @@ bool FastTabEffect::paintScreen(const RenderTarget &renderTarget,
     }
     if (isActive() && screen == m_screen) {
         const bool painted = paintFastTab(renderTarget, viewport, deviceRegion, screen, m_windows,
-                                          m_selected, m_geometry, m_hovered, m_filter);
+                                          m_selected, m_geometry, m_hovered, m_filter, m_cursor);
         if (painted && m_firstPaintTimer.isValid() && !deviceRegion.isEmpty()) {
             // CPU-side submission only. Never stall the GPU for a timestamp.
             const auto elapsed = m_firstPaintTimer.nsecsElapsed();
@@ -249,6 +259,7 @@ void FastTabEffect::releaseTabBox()
     }
 
     m_tabBoxReferenced = false;
+    updateCursor();
     disconnect(m_keyState);
     m_pendingShift = 0;
     m_hovered = -1;
@@ -297,7 +308,36 @@ void FastTabEffect::updateLayout()
 {
     m_geometry.update(m_windows, m_screenGeometry);
     setHover(-1);
+    updateCursor();
     repaintOverlay();
+}
+
+void FastTabEffect::updateCursor()
+{
+    // KWin composites its software cursor before paintScreen returns. Take
+    // over only while the themed pointer overlaps our post-scene overlay.
+    const bool owned = !m_cursor.image.isNull();
+    if (!owned && (!isActive() || effects->isCursorHidden())) {
+        return;
+    }
+    auto *cursors = Cursors::self();
+    auto *mouse = cursors->mouse();
+    const auto bounds = mouse->geometry();
+    auto *shape = qobject_cast<ShapeCursorSource *>(mouse->source());
+    if (owned) {
+        effects->addRepaint(m_cursor.bounds);
+    }
+    if (isActive() && cursors->currentCursor() == mouse && shape && !shape->image().isNull()
+        && bounds.intersects(m_geometry.panel)) {
+        m_cursor = {bounds, shape->image()};
+        if (!owned) {
+            effects->hideCursor();
+        }
+        effects->addRepaint(bounds);
+    } else if (owned) {
+        m_cursor = {};
+        effects->showCursor();
+    }
 }
 
 void FastTabEffect::repaintOverlay()

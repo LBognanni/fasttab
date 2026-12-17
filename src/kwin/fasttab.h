@@ -35,6 +35,7 @@ private:
     void updateTabBox();
     void releaseTabBox();
     void updateScreen();
+    void updateCursor();
     void updateLayout();
     void handleKey(QKeyEvent *event);
     void moveSelection(int direction);
@@ -47,6 +48,7 @@ private:
     bool m_tabBoxReferenced = false;
     QElapsedTimer m_firstPaintTimer;
     GridGeometry m_geometry;
+    CursorOverlay m_cursor;
     ThumbnailFilter m_filter;
     qsizetype m_hovered = -1;
     uint32_t m_pendingShift = 0;

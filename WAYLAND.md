@@ -348,6 +348,12 @@ slot height with a 5% overhang. Titles use the full width below the icon.
 The panel and highlights use KWin's native rounded-corner and border shaders.
 Multi-row layouts were visually checked at 100% and 125% scale.
 
+KWin 6.8 paints the software cursor before FastTab's post-scene grid.
+While a visible themed mouse cursor overlaps the panel, FastTab hides the
+scene copy and paints the same sprite last, using KWin's hotspot and size.
+Leaving the panel or closing TabBox restores KWin's cursor. Verified with
+`KWIN_FORCE_SW_CURSOR=1` at 100% and 125% in the virtual compositor.
+
 ![Virtual KWin test: native dialog B selected between dialog A and XWayland client C](src/kwin/tests/virtual-grid.png)
 
 ### Keyboard shortcuts

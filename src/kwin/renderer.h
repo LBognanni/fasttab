@@ -6,6 +6,7 @@
 
 #include <core/rect.h>
 #include <QList>
+#include <QImage>
 #include <memory>
 
 namespace KWin
@@ -31,6 +32,11 @@ struct ThumbnailFilter {
     std::unique_ptr<GLFramebuffer> framebuffer;
 };
 
+struct CursorOverlay {
+    RectF bounds;
+    QImage image;
+};
+
 struct GridGeometry {
     QList<FastTabItem> items;
     FastTabGrid grid{};
@@ -48,5 +54,5 @@ struct GridGeometry {
                                 const Region &device_region, LogicalOutput *screen,
                                 const QList<EffectWindow *> &windows, EffectWindow *selected,
                                 const GridGeometry &geometry, qsizetype hovered,
-                                ThumbnailFilter &filter);
+                                ThumbnailFilter &filter, const CursorOverlay &cursor);
 }
