@@ -218,6 +218,25 @@ and the KDE neon User archive to match the target system. KWin's private ABI
 changes between versions; compare `kwin_wayland --version` inside the container
 and on the intended desktop before loading a plugin. The archive is rolling.
 
+Build the proof of concept from the repository root inside the KWin container:
+
+```sh
+cmake -S src/kwin -B /tmp/fasttab-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/fasttab-build
+```
+
+To use Docker directly, run `docker build --target kwin -t fasttab-kwin-dev
+.devcontainer`, then `docker run --rm -it -v "$PWD:/src:ro" -w /src
+fasttab-kwin-dev bash` and use the same commands.
+
+The native effect builds and links against KWin 6.8.4. It is disabled by
+default, requires OpenGL compositing, and claims only the primary TabBox mode.
+KWin controls selection, cancellation and activation. The prototype paints
+scaled windows through KWin, with a title and an icon fallback for missing
+buffers. Labels are currently rasterized and uploaded during paint; this is
+a potential performance cost to measure in milestone 2. No thumbnail cache
+or shared Zig ABI has been added yet.
+
 The X11 baseline on this branch passes `zig fmt --check .`, `zig build`, and
 all 51 tests in the original FastTab dev container with Zig 0.14.1. Zig warns
 that it targets glibc 2.41 instead of the container's 2.42. Hardware timings
