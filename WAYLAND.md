@@ -58,6 +58,13 @@ is unchanged.
 
 ### Release matrix
 
+**Do not use the v0.0.12 KWin 6.8.3 binary on CPUs without AVX-512.**
+It can crash KWin on the first switch (SIGILL). To disable it for the next
+session, run `kwriteconfig6 --file kwinrc --group Plugins --key fasttabEnabled false`
+as your desktop user, from a TTY if necessary. The corrected Zig build targets
+baseline x86-64 instead of the build host's CPU. Packaging rejects EVEX
+instructions, including the scalar AVX-512 conversions in the affected build.
+
 Each `jobs.kwin.strategy.matrix.kwin` entry in `.github/workflows/ci.yml`
 builds a separate Docker image with matching neon KWin packages. CMake
 requires that exact version. CI checks the embedded ABI, combines all bundles

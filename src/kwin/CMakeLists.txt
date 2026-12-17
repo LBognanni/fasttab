@@ -16,7 +16,8 @@ find_program(ZIG zig REQUIRED)
 # is linked into the core used by KWin.
 set(core "${CMAKE_CURRENT_BINARY_DIR}/libfasttab_core.a")
 add_custom_command(OUTPUT "${core}"
-    COMMAND "${ZIG}" build-lib "${CMAKE_CURRENT_SOURCE_DIR}/../core.zig"
+    # Never inherit the CI runner's CPU features: this code runs inside KWin.
+    COMMAND "${ZIG}" build-lib "${CMAKE_CURRENT_SOURCE_DIR}/../core.zig" -mcpu=baseline
         -OReleaseSafe -fPIC -fcompiler-rt -femit-bin=${core}
     DEPENDS ../core.zig ../layout.zig ../navigation.zig
     VERBATIM

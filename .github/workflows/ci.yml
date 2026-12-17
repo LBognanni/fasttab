@@ -53,7 +53,7 @@ jobs:
         run: zig build test
 
       - name: Build X11 release
-        run: zig build -Doptimize=ReleaseSafe
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 
       - uses: actions/upload-artifact@v4
         with:
